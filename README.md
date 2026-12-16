@@ -349,3 +349,12 @@ LotusBot\\
 KeyAuth 1.3 needs only App Name, Owner ID, Version, URL (`https://keyauth.win/api/1.3/`) and path — **the Application Secret is not used by the client** and must never be committed. Because the KeyAuth Tester plan does not include the Files/Variables features, the payload is distributed next to the loader or via GitHub Releases.
 
 Build: `python -m nuitka --onefile ... app_gui.py` for the main program; `loader\\build_loader.bat` (VS2022 x64) for the loader. See the Thai sections above for the full walkthrough.
+
+
+---
+
+## ลิงก์ที่เกี่ยวข้อง
+
+- Repository: <https://github.com/NretCx/lotus-bot>
+- Project board (LotusBot Roadmap): <https://github.com/users/NretCx/projects/1>
+- Releases (ไฟล์ `.exe` ที่ build แล้ว ถ้ามี): <https://github.com/NretCx/lotus-bot/releases>
