@@ -5,26 +5,26 @@
     {
       "name": "LotusBot.exe",
       "mode": "exe",
-      "size": 69815808,
-      "sha256": "f6565cbe4264c4cc1c0f1d9c23ed86a1f4b64cfd41961689ac3f72b353c30a6a"
+      "size": 69813760,
+      "sha256": "5e56f42d3742095c256c84ad8d4d63135e364b815b0fb889c8e580d7aba8b8ba"
     },
     {
       "name": "ข้อมูล.xlsx",
       "mode": "data",
-      "size": 5261,
-      "sha256": "f8b1f301ab2efadbc9d25c20d0a43844d222ec6e650457ee4d2576041a7cfc1a"
+      "size": 5260,
+      "sha256": "169d5e7ba574e580a6028d1cf7a283ef54bff78effe36fe25fdef42e55a060ef"
     },
     {
       "name": "ข้อมูลรับที่ร้าน.xlsx",
       "mode": "data",
-      "size": 5281,
-      "sha256": "fa7ca5970712b267987d5a50ad5bae8ef4d3b765199994874fd32ab49bb9710b"
+      "size": 5280,
+      "sha256": "3babeaf1bc9d68567f8c1b80b57e2a5b7b7b1674ffaf11ed2e4f972c4e4a6486"
     },
     {
       "name": "checkinfo.xlsx",
       "mode": "data",
-      "size": 4940,
-      "sha256": "faeac3251db1f16262ab8a47b5e6ad1168652941a80f54de4dee23e9cc42abdf"
+      "size": 4939,
+      "sha256": "ebca4c7b8f459da5e172e42343ec5a1966ca212fe93174fb13f6911c17433c6e"
     },
     {
       "name": "address.ini",
