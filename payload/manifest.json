@@ -1,30 +1,30 @@
 {
-  "version": "1.1",
+  "version": "1.2",
   "base_url": "https://raw.githubusercontent.com/NretCx/lotus-bot/main/payload/",
   "files": [
     {
       "name": "LotusBot.exe",
       "mode": "exe",
-      "size": 69813760,
-      "sha256": "5e56f42d3742095c256c84ad8d4d63135e364b815b0fb889c8e580d7aba8b8ba"
+      "size": 69863936,
+      "sha256": "9e0af40abd9ac0044c36bd52c18c6e06875695ae760d02fbcf7d6f9b3e6fd150"
     },
     {
       "name": "ข้อมูล.xlsx",
       "mode": "data",
-      "size": 5260,
-      "sha256": "169d5e7ba574e580a6028d1cf7a283ef54bff78effe36fe25fdef42e55a060ef"
+      "size": 5261,
+      "sha256": "8e92aacb0af1816ee818ac932b4b1d35f89bdf650926b8680fc4423b2ad1b986"
     },
     {
       "name": "ข้อมูลรับที่ร้าน.xlsx",
       "mode": "data",
-      "size": 5280,
-      "sha256": "3babeaf1bc9d68567f8c1b80b57e2a5b7b7b1674ffaf11ed2e4f972c4e4a6486"
+      "size": 5281,
+      "sha256": "54efccd45cd005b265a12966086edb84cf574f71d6bee34ae34c4713a270d697"
     },
     {
       "name": "checkinfo.xlsx",
       "mode": "data",
-      "size": 4939,
-      "sha256": "ebca4c7b8f459da5e172e42343ec5a1966ca212fe93174fb13f6911c17433c6e"
+      "size": 4940,
+      "sha256": "98cca12eff0e0b5b5ea038dafcd762ab2ee96bde4d47216f2afa3ab6c28dac02"
     },
     {
       "name": "address.ini",

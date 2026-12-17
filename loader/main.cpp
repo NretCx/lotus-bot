@@ -16,6 +16,7 @@
 #include "auth_guard.hpp"
 #include "json.hpp"
 #include "skStr.h"
+#include "utils.hpp"
 
 #include <windows.h>
 #include <windowsx.h>
@@ -28,6 +29,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cwctype>
 #include <fstream>
@@ -663,6 +665,62 @@ bool safe_file_name(const std::wstring& name) {
     return true;
 }
 
+// ---- license.dat ticket (read by LotusBot's license_guard.py) --------------
+// Format: "v1:" + lowercase hex of (license key UTF-8 bytes XOR "LotusBot").
+// LotusBot asks KeyAuth again with this key + the current user's SID as HWID
+// every time it starts, so the exe cannot be used without a licence bound to
+// this Windows user / machine.
+const unsigned char kTicketXor[] = {'L', 'o', 't', 'u', 's', 'B', 'o', 't'};
+
+std::string ticket_encode(const std::wstring& key) {
+    const std::string raw = narrow_utf8(key);
+    static const char* kHex = "0123456789abcdef";
+    std::string out = "v1:";
+    for (size_t i = 0; i < raw.size(); ++i) {
+        unsigned char c = (unsigned char)raw[i] ^ kTicketXor[i % sizeof(kTicketXor)];
+        out.push_back(kHex[c >> 4]);
+        out.push_back(kHex[c & 0x0F]);
+    }
+    return out;
+}
+
+bool ensure_dir(const std::wstring& dir);  // defined below
+
+bool write_text_file(const std::wstring& path, const std::string& data) {
+    const std::wstring tmp = path + L".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f.write(data.data(), (std::streamsize)data.size());
+        f.flush();
+        if (!f.good()) return false;
+    }
+    return MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+}
+
+std::string local_time_text() {
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%04u-%02u-%02u %02u:%02u:%02u",
+             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    return std::string(buf);
+}
+
+// Writes <dir>\license\license.dat (the key) and <dir>\license\machine.txt
+// (hwid = SID, activated, last_check) so the bot remembers this machine was
+// activated. LotusBot re-checks the key + HWID with KeyAuth on every start.
+bool save_license_ticket(const std::wstring& dir, const std::wstring& key) {
+    const std::wstring ldir = dir + L"\\license";
+    if (!ensure_dir(ldir)) return false;
+    if (!write_text_file(ldir + L"\\license.dat", ticket_encode(key))) return false;
+    std::string hwid = utils::get_hwid();
+    if (hwid == "none") hwid.clear();
+    const std::string now = local_time_text();
+    const std::string machine = "hwid=" + hwid + "\nactivated=" + now + "\nlast_check=" + now + "\n";
+    return write_text_file(ldir + L"\\machine.txt", machine);
+}
+
 bool ensure_dir(const std::wstring& dir) {
     DWORD a = GetFileAttributesW(dir.c_str());
     if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) return true;
@@ -984,7 +1042,6 @@ void worker_thread(int mode, std::wstring license_key, std::wstring username, st
         return;
     }
     SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t));
-    SecureZeroMemory(license_key.data(), license_key.size() * sizeof(wchar_t));
 
     post_msg(WM_APP_STATUS, L"เข้าสู่ระบบสำเร็จ กำลังตรวจสอบไฟล์จากเซิร์ฟเวอร์...");
     const std::wstring install_dir = desktop_install_dir();
@@ -992,9 +1049,17 @@ void worker_thread(int mode, std::wstring license_key, std::wstring username, st
     auto on_status = [](const wchar_t* s) { post_msg(WM_APP_STATUS, s); };
     auto on_progress = [](int pct) { PostMessageW(g_hwnd, WM_APP_PROGRESS, 0, (LPARAM)pct); };
     if (!install_payload(install_dir, payload, err, on_status, on_progress)) {
+        SecureZeroMemory(license_key.data(), license_key.size() * sizeof(wchar_t));
         finish_error(err);
         return;
     }
+    // Hand the verified licence to LotusBot (it re-checks licence + HWID on start).
+    if (!save_license_ticket(install_dir, license_key)) {
+        SecureZeroMemory(license_key.data(), license_key.size() * sizeof(wchar_t));
+        finish_error(L"บันทึกข้อมูลลิขสิทธิ์ไม่สำเร็จ (เขียนไฟล์ license.dat ใน " + install_dir + L" ไม่ได้)");
+        return;
+    }
+    SecureZeroMemory(license_key.data(), license_key.size() * sizeof(wchar_t));
 
     post_msg(WM_APP_STATUS, L"ดาวน์โหลดเสร็จแล้ว กำลังเปิดโปรแกรม...");
     HANDLE proc = launch_payload(payload, err);
