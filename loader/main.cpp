@@ -3,9 +3,9 @@
 //  - KeyAuth 1.3 login (license key / username+password / register)
 //  - Version check: "invalidver" -> download the new loader and replace itself
 //  - Anti-debug watchdog (IsDebuggerPresent, PEB, NtQueryInformationProcess, tools)
-//  - After login: verify session, download/refresh LotusBot.exe (optional URL),
-//    start it, re-check the session every 60 s and stop the payload when the
-//    session becomes invalid.
+//  - After login: download payload/manifest.json, install LotusBot.exe + data
+//    files into <Desktop>\LotusBotTH, start it, then close the loader itself
+//    (LotusBot keeps running).
 //  - "--selftest <file>" runs a windowless end-to-end check for build testing.
 // ============================================================================
 
@@ -21,6 +21,7 @@
 #include <windowsx.h>
 #include <commctrl.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <urlmon.h>
 #include <winhttp.h>
 #include <bcrypt.h>
@@ -30,6 +31,7 @@
 #include <cstdlib>
 #include <cwctype>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -230,6 +232,176 @@ bool download_to_file(const std::wstring& url, const std::wstring& dest, std::ws
     return true;
 }
 
+// Download with progress (WinHTTP streaming, follows redirects).
+// on_progress receives 0..100; expect_size == 0 falls back to Content-Length.
+bool download_with_progress(const std::wstring& url, const std::wstring& dest, unsigned long long expect_size,
+                            const std::function<void(int)>& on_progress, std::wstring& err) {
+    DeleteFileW(dest.c_str());
+    URL_COMPONENTS uc{};
+    uc.dwStructSize = sizeof(uc);
+    wchar_t host[256] = {}, path[4096] = {};
+    uc.lpszHostName = host;
+    uc.dwHostNameLength = 255;
+    uc.lpszUrlPath = path;
+    uc.dwUrlPathLength = 4095;
+    if (!WinHttpCrackUrl(url.c_str(), (DWORD)url.size(), 0, &uc)) {
+        err = L"ลิงก์ดาวน์โหลดไม่ถูกต้อง";
+        return false;
+    }
+    HINTERNET hSession = WinHttpOpen(L"LotusLoader/1.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSession) {
+        err = L"เปิดการเชื่อมต่ออินเทอร์เน็ตไม่สำเร็จ";
+        return false;
+    }
+    WinHttpSetTimeouts(hSession, 15000, 15000, 30000, 60000);
+    DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    WinHttpSetOption(hSession, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect));
+
+    bool ok = false;
+    err.clear();
+    HINTERNET hConnect = WinHttpConnect(hSession, host, uc.nPort, 0);
+    if (hConnect) {
+        DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+        HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", path, nullptr, WINHTTP_NO_REFERER,
+                                                WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+        if (hRequest) {
+            if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0) &&
+                WinHttpReceiveResponse(hRequest, nullptr)) {
+                DWORD status = 0, sl = sizeof(status);
+                WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                    WINHTTP_HEADER_NAME_BY_INDEX, &status, &sl, WINHTTP_NO_HEADER_INDEX);
+                if (status == 200) {
+                    unsigned long long total = expect_size;
+                    if (total == 0) {
+                        wchar_t cl[64] = {};
+                        DWORD cl_len = sizeof(cl);
+                        if (WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX,
+                                                cl, &cl_len, WINHTTP_NO_HEADER_INDEX)) {
+                            total = _wcstoui64(cl, nullptr, 10);
+                        }
+                    }
+                    std::ofstream f(dest, std::ios::binary | std::ios::trunc);
+                    if (!f) {
+                        err = L"สร้างไฟล์ชั่วคราวไม่สำเร็จ";
+                    } else {
+                        unsigned long long written = 0;
+                        int last_pct = -1;
+                        bool read_ok = true;
+                        DWORD avail = 0;
+                        while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+                            std::string chunk(avail, '\0');
+                            DWORD got = 0;
+                            if (!WinHttpReadData(hRequest, chunk.data(), avail, &got) || got == 0) {
+                                read_ok = false;
+                                break;
+                            }
+                            f.write(chunk.data(), (std::streamsize)got);
+                            written += got;
+                            if (total > 0 && on_progress) {
+                                int pct = (int)(written * 100 / total);
+                                if (pct > 100) pct = 100;
+                                if (pct != last_pct) {
+                                    last_pct = pct;
+                                    on_progress(pct);
+                                }
+                            }
+                        }
+                        f.close();
+                        if (!read_ok) {
+                            err = L"การเชื่อมต่อขาดหายระหว่างดาวน์โหลด";
+                        } else if (written == 0) {
+                            err = L"ไฟล์ที่ดาวน์โหลดมาว่างเปล่า";
+                        } else if (expect_size > 0 && written != expect_size) {
+                            err = L"ไฟล์ที่ดาวน์โหลดมาไม่ครบถ้วน";
+                        } else {
+                            ok = true;
+                        }
+                    }
+                } else {
+                    wchar_t buf[64];
+                    wsprintfW(buf, L"HTTP %lu", status);
+                    err = std::wstring(L"เซิร์ฟเวอร์ตอบกลับ ") + buf;
+                }
+            } else {
+                err = L"ดาวน์โหลดไฟล์ไม่สำเร็จ (เชื่อมต่อเซิร์ฟเวอร์ไม่ได้)";
+            }
+            WinHttpCloseHandle(hRequest);
+        } else {
+            err = L"ดาวน์โหลดไฟล์ไม่สำเร็จ (สร้างคำขอไม่ได้)";
+        }
+        WinHttpCloseHandle(hConnect);
+    } else {
+        err = L"ดาวน์โหลดไฟล์ไม่สำเร็จ (เชื่อมต่อเซิร์ฟเวอร์ไม่ได้)";
+    }
+    WinHttpCloseHandle(hSession);
+    if (!ok) DeleteFileW(dest.c_str());
+    return ok;
+}
+
+// Small text GET (manifest.json); follows redirects.
+bool http_get_string(const std::wstring& url, std::string& out, std::wstring& err, size_t max_bytes = 512 * 1024) {
+    URL_COMPONENTS uc{};
+    uc.dwStructSize = sizeof(uc);
+    wchar_t host[256] = {}, path[4096] = {};
+    uc.lpszHostName = host;
+    uc.dwHostNameLength = 255;
+    uc.lpszUrlPath = path;
+    uc.dwUrlPathLength = 4095;
+    if (!WinHttpCrackUrl(url.c_str(), (DWORD)url.size(), 0, &uc)) {
+        err = L"ลิงก์รายการไฟล์ไม่ถูกต้อง";
+        return false;
+    }
+    HINTERNET hSession = WinHttpOpen(L"LotusLoader/1.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSession) {
+        err = L"เปิดการเชื่อมต่ออินเทอร์เน็ตไม่สำเร็จ";
+        return false;
+    }
+    WinHttpSetTimeouts(hSession, 15000, 15000, 15000, 20000);
+    DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    WinHttpSetOption(hSession, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect));
+
+    bool ok = false;
+    HINTERNET hConnect = WinHttpConnect(hSession, host, uc.nPort, 0);
+    if (hConnect) {
+        DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+        HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", path, nullptr, WINHTTP_NO_REFERER,
+                                                WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+        if (hRequest) {
+            if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0) &&
+                WinHttpReceiveResponse(hRequest, nullptr)) {
+                DWORD status = 0, sl = sizeof(status);
+                WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                    WINHTTP_HEADER_NAME_BY_INDEX, &status, &sl, WINHTTP_NO_HEADER_INDEX);
+                if (status == 200) {
+                    DWORD avail = 0;
+                    while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+                        std::string chunk(avail, '\0');
+                        DWORD got = 0;
+                        if (!WinHttpReadData(hRequest, chunk.data(), avail, &got) || got == 0) break;
+                        out.append(chunk.data(), got);
+                        if (out.size() > max_bytes) break;
+                    }
+                    ok = !out.empty();
+                } else {
+                    wchar_t buf[64];
+                    wsprintfW(buf, L"HTTP %lu", status);
+                    err = std::wstring(L"อ่านรายการไฟล์ไม่สำเร็จ (") + buf + L")";
+                }
+            } else {
+                err = L"อ่านรายการไฟล์จากเซิร์ฟเวอร์ไม่สำเร็จ (เชื่อมต่อไม่ได้)";
+            }
+            WinHttpCloseHandle(hRequest);
+        }
+        WinHttpCloseHandle(hConnect);
+    } else {
+        err = L"อ่านรายการไฟล์จากเซิร์ฟเวอร์ไม่สำเร็จ (เชื่อมต่อไม่ได้)";
+    }
+    WinHttpCloseHandle(hSession);
+    return ok;
+}
+
 std::string url_encode(const std::string& s) {
     static const char* hex = "0123456789ABCDEF";
     std::string out;
@@ -333,18 +505,8 @@ bool preflight_invalid_version(std::wstring& download_link) {
 // ---------------------------------------------------------------------------
 
 std::unique_ptr<KeyAuth::api> g_app;
-std::atomic<bool> g_session_lost{false};
-HANDLE g_payload = nullptr;
-std::mutex g_payload_mutex;
 std::atomic<bool> g_worker_busy{false};
 std::wstring g_update_link;  // from the pre-flight "invalidver" reply
-
-std::wstring payload_url() {
-    // Test/deployment override: LOTUS_PAYLOAD_URL, otherwise the value in config.h
-    std::wstring env = env_string(L"LOTUS_PAYLOAD_URL");
-    if (!env.empty()) return env;
-    return PAYLOAD_URL;
-}
 
 std::wstring map_auth_message(const std::string& raw) {
     const std::wstring msg = widen_utf8(raw);
@@ -438,76 +600,180 @@ bool login_with(int mode, const std::wstring& license_key, const std::wstring& u
 }
 
 // ---------------------------------------------------------------------------
-//  Payload handling (LotusBot.exe)
+//  Payload handling (server-side manifest -> <Desktop>\LotusBotTH)
 // ---------------------------------------------------------------------------
 
 using StatusFn = void (*)(const wchar_t*);
+using ProgressFn = void (*)(int percent);
 
-bool ensure_payload(const std::wstring& file_name_in, std::wstring& out_path, std::wstring& err, StatusFn status) {
-    // A test build can choose another file name with LOTUS_TEST_PAYLOAD_NAME.
-    std::wstring file_name = env_string(L"LOTUS_TEST_PAYLOAD_NAME");
-    if (file_name.empty()) file_name = file_name_in;
-    out_path = exe_dir() + L"\\" + file_name;
+std::wstring desktop_install_dir() {
+    // Test override: LOTUS_INSTALL_DIR points at the final install folder.
+    std::wstring env = env_string(L"LOTUS_INSTALL_DIR");
+    if (!env.empty()) return env;
+    PWSTR p = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &p)) && p) {
+        std::wstring d = p;
+        CoTaskMemFree(p);
+        if (!d.empty()) {
+            if (d.back() != L'\\') d += L'\\';
+            return d + L"LotusBotTH";
+        }
+    }
+    std::wstring up = env_string(L"USERPROFILE");
+    if (up.empty()) up = exe_dir();
+    return up + L"\\Desktop\\LotusBotTH";
+}
 
-    const std::wstring url = payload_url();
-    if (!url.empty()) {
-        unsigned long long remote_len = 0;
-        const bool known_remote = http_content_length(url, remote_len);
-        const bool local_ok = file_exists(out_path) && has_mz_header(out_path) && file_size(out_path) > 512 * 1024;
-        if (local_ok && known_remote && file_size(out_path) == remote_len) {
-            // already up to date
+std::wstring manifest_url() {
+    std::wstring env = env_string(L"LOTUS_PAYLOAD_MANIFEST_URL");
+    if (!env.empty()) return env;
+    return PAYLOAD_MANIFEST_URL;
+}
+
+std::wstring dir_of_url(const std::wstring& url) {
+    size_t q = url.find_first_of(L"?#");
+    std::wstring u = (q == std::wstring::npos) ? url : url.substr(0, q);
+    size_t pos = u.find_last_of(L'/');
+    return (pos == std::wstring::npos) ? u : u.substr(0, pos + 1);
+}
+
+bool safe_file_name(const std::wstring& name) {
+    if (name.empty() || name.size() > 120) return false;
+    if (name == L"." || name == L"..") return false;
+    if (name.find(L'/') != std::wstring::npos || name.find(L'\\') != std::wstring::npos) return false;
+    if (name.find(L':') != std::wstring::npos || name.find(L"..") != std::wstring::npos) return false;
+    return true;
+}
+
+bool ensure_dir(const std::wstring& dir) {
+    DWORD a = GetFileAttributesW(dir.c_str());
+    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) return true;
+    int rc = SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+    return rc == ERROR_SUCCESS || rc == ERROR_ALREADY_EXISTS || rc == ERROR_FILE_EXISTS;
+}
+
+struct PayloadFile {
+    std::wstring name;
+    std::string sha256;
+    unsigned long long size = 0;
+    bool is_exe = false;
+};
+
+// Installs LotusBot.exe + the data files into `dir` from the server-side manifest.
+// - LotusBot.exe : replaced whenever the local SHA-256 differs from the manifest
+// - data files   : downloaded only when missing (never overwrites user data)
+bool install_payload(const std::wstring& dir, std::wstring& exe_out, std::wstring& err, StatusFn status, ProgressFn progress) {
+    if (status) status(L"กำลังดาวน์โหลดรายการไฟล์จากเซิร์ฟเวอร์...");
+    const std::wstring man_url = manifest_url();
+    std::string body;
+    if (!http_get_string(man_url, body, err)) return false;
+
+    std::vector<PayloadFile> files;
+    std::wstring base;
+    std::wstring version;
+    try {
+        auto j = nlohmann::json::parse(body);
+        if (j.contains("version") && j["version"].is_string()) version = widen_utf8(j["version"].get<std::string>());
+        if (j.contains("base_url") && j["base_url"].is_string()) base = widen_utf8(j["base_url"].get<std::string>());
+        if (!j.contains("files") || !j["files"].is_array()) {
+            err = L"รายการไฟล์จากเซิร์ฟเวอร์ไม่ถูกต้อง";
+            return false;
+        }
+        for (const auto& it : j["files"]) {
+            if (!it.is_object()) continue;
+            PayloadFile pf;
+            if (it.contains("name") && it["name"].is_string()) pf.name = widen_utf8(it["name"].get<std::string>());
+            if (it.contains("sha256") && it["sha256"].is_string()) pf.sha256 = it["sha256"].get<std::string>();
+            if (it.contains("size") && it["size"].is_number_unsigned()) pf.size = it["size"].get<unsigned long long>();
+            else if (it.contains("size") && it["size"].is_number_integer()) pf.size = (unsigned long long)it["size"].get<long long>();
+            pf.is_exe = (pf.name == PAYLOAD_EXE_NAME);
+            files.push_back(pf);
+        }
+    } catch (...) {
+        err = L"อ่านรายการไฟล์จากเซิร์ฟเวอร์ไม่สำเร็จ (รูปแบบไม่ถูกต้อง)";
+        return false;
+    }
+    if (base.empty()) base = dir_of_url(man_url);
+    if (base.back() != L'/') base += L'/';
+
+    bool have_exe = false;
+    int data_total = 0;
+    for (const auto& pf : files) {
+        if (pf.is_exe) have_exe = true;
+        else ++data_total;
+    }
+    if (!have_exe) {
+        err = L"ไม่พบโปรแกรมหลัก (LotusBot.exe) ในรายการไฟล์จากเซิร์ฟเวอร์";
+        return false;
+    }
+    if (!ensure_dir(dir)) {
+        err = L"สร้างโฟลเดอร์ " + dir + L" ไม่สำเร็จ";
+        return false;
+    }
+
+    int data_index = 0;
+    for (const auto& pf : files) {
+        if (!safe_file_name(pf.name)) continue;
+        const std::wstring dest = dir + L"\\" + pf.name;
+
+        if (!pf.is_exe) {
+            ++data_index;
+            if (file_exists(dest)) continue;  // user data: never overwrite
+        } else if (file_exists(dest) && has_mz_header(dest) && !pf.sha256.empty() &&
+                   sha256_file_hex(dest) == pf.sha256) {
+            continue;  // already the latest program
+        }
+
+        std::wstring label;
+        if (pf.is_exe) {
+            label = L"กำลังดาวน์โหลดโปรแกรม (Downloading)...";
         } else {
-            if (status) status(L"กำลังดาวน์โหลดโปรแกรม...");
-            const std::wstring tmp = temp_file(L"LotusBot_payload_");
-            if (!download_to_file(url, tmp, err)) {
+            label = L"กำลังดาวน์โหลดข้อมูล (" + std::to_wstring(data_index) + L"/" + std::to_wstring(data_total) + L")...";
+        }
+        if (status) status(label.c_str());
+        if (progress) progress(0);
+
+        const std::wstring url = base + widen_utf8(url_encode(narrow_utf8(pf.name)));
+        const std::wstring tmp = temp_dir() + L"\\lotusdl_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
+                                 std::to_wstring((unsigned long long)GetTickCount64() & 0xFFFFF) + L".part";
+        if (!download_with_progress(url, tmp, pf.size, [&](int pct) { if (progress) progress(pct); }, err)) {
+            err = L"ดาวน์โหลด " + pf.name + L" ไม่สำเร็จ: " + err;
+            return false;
+        }
+        if (!pf.sha256.empty()) {
+            std::string got = sha256_file_hex(tmp);
+            std::string want = pf.sha256;
+            std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return (char)tolower(c); });
+            if (got != want) {
                 DeleteFileW(tmp.c_str());
-                return false;
-            }
-            if (!has_mz_header(tmp) || file_size(tmp) < 256 * 1024) {
-                DeleteFileW(tmp.c_str());
-                err = L"ไฟล์โปรแกรมที่ดาวน์โหลดมาไม่ถูกต้อง";
-                return false;
-            }
-            if (!MoveFileExW(tmp.c_str(), out_path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-                DeleteFileW(tmp.c_str());
-                err = L"บันทึกไฟล์ " + file_name + L" ไม่สำเร็จ (ปิดโปรแกรมที่เปิดอยู่ หรือย้ายโฟลเดอร์ไปไว้ที่ที่เขียนไฟล์ได้)";
+                err = L"ไฟล์ " + pf.name + L" ที่ดาวน์โหลดมาไม่ตรงกับเซิร์ฟเวอร์ (SHA-256 ไม่ตรงกัน)";
                 return false;
             }
         }
-    } else if (std::string(PAYLOAD_FILE_ID).size() > 0) {
-        // KeyAuth Dashboard -> Files (needs the "File (download)" function enabled).
-        if (status) status(L"กำลังดาวน์โหลดโปรแกรมจาก KeyAuth...");
-        auto bytes = g_app->download(std::string(PAYLOAD_FILE_ID));
-        if (bytes.size() > 1024 && bytes[0] == 'M' && bytes[1] == 'Z') {
-            const std::wstring tmp = temp_file(L"LotusBot_payload_");
-            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-            f.write(reinterpret_cast<const char*>(bytes.data()), (std::streamsize)bytes.size());
-            f.close();
-            if (!MoveFileExW(tmp.c_str(), out_path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-                DeleteFileW(tmp.c_str());
-                err = L"บันทึกไฟล์ " + file_name + L" ไม่สำเร็จ (ปิดโปรแกรมที่เปิดอยู่)";
-                return false;
-            }
-        } else if (g_app->response.message.size() > 0 && bytes.empty() && !g_app->response.success) {
-            err = L"ดาวน์โหลดโปรแกรมจาก KeyAuth ไม่สำเร็จ: " + map_auth_message(g_app->response.message);
+        if (pf.is_exe && (!has_mz_header(tmp) || file_size(tmp) < 256 * 1024)) {
+            DeleteFileW(tmp.c_str());
+            err = L"ไฟล์โปรแกรมที่ดาวน์โหลดมาไม่ถูกต้อง";
+            return false;
+        }
+        if (!MoveFileExW(tmp.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(tmp.c_str());
+            if (pf.is_exe)
+                err = L"บันทึกไฟล์ " + pf.name + L" ไม่สำเร็จ — ถ้าโปรแกรม LotusBot เปิดอยู่ กรุณาปิดก่อนแล้วลองใหม่";
+            else
+                err = L"บันทึกไฟล์ " + pf.name + L" ไม่สำเร็จ (เขียนไฟล์ในโฟลเดอร์ " + dir + L" ไม่ได้)";
             return false;
         }
     }
 
-    if (!file_exists(out_path)) {
-        err = L"ไม่พบไฟล์ " + file_name + L" ในโฟลเดอร์เดียวกับ Loader\n"
-              L"กรุณาวางไฟล์โปรแกรมไว้ข้างกัน หรือตั้งค่า PAYLOAD_URL ใน config.h";
+    exe_out = dir + L"\\" + PAYLOAD_EXE_NAME;
+    if (!file_exists(exe_out) || !has_mz_header(exe_out)) {
+        err = L"ไม่พบไฟล์โปรแกรม " + std::wstring(PAYLOAD_EXE_NAME) + L" ใน " + dir;
         return false;
     }
-    if (!has_mz_header(out_path)) {
-        err = L"ไฟล์ " + file_name + L" ไม่ใช่โปรแกรม (.exe) ที่ถูกต้อง";
-        return false;
-    }
-    const std::wstring want_sha = env_string(L"LOTUS_PAYLOAD_SHA256").empty()
-                                      ? std::wstring(L"" PAYLOAD_SHA256)
-                                      : env_string(L"LOTUS_PAYLOAD_SHA256");
+    const std::wstring want_sha = env_string(L"LOTUS_PAYLOAD_SHA256").empty() ? std::wstring(L"" PAYLOAD_SHA256)
+                                                                               : env_string(L"LOTUS_PAYLOAD_SHA256");
     if (!want_sha.empty()) {
-        std::wstring got = widen_utf8(sha256_file_hex(out_path));
+        std::wstring got = widen_utf8(sha256_file_hex(exe_out));
         std::wstring want = want_sha;
         std::transform(want.begin(), want.end(), want.begin(), [](wchar_t c) { return (wchar_t)towlower(c); });
         if (got != want) {
@@ -515,6 +781,7 @@ bool ensure_payload(const std::wstring& file_name_in, std::wstring& out_path, st
             return false;
         }
     }
+    (void)version;
     return true;
 }
 
@@ -523,7 +790,8 @@ HANDLE launch_payload(const std::wstring& path, std::wstring& err) {
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    std::wstring cwd = exe_dir();
+    size_t slash = path.find_last_of(L"\\/");
+    std::wstring cwd = slash == std::wstring::npos ? exe_dir() : path.substr(0, slash);
     if (!CreateProcessW(path.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, cwd.c_str(), &si, &pi)) {
         wchar_t buf[32];
         wsprintfW(buf, L"%lu", GetLastError());
@@ -595,25 +863,20 @@ bool handle_invalid_version(std::wstring& err) {
 
 constexpr UINT WM_APP_STATUS = WM_APP + 1;  // lparam = new wchar_t* (owned by UI)
 constexpr UINT WM_APP_ERROR = WM_APP + 2;
-constexpr UINT WM_APP_OK = WM_APP + 3;
-constexpr UINT WM_APP_PAYLOAD_EXIT = WM_APP + 4;
-constexpr UINT WM_APP_SESSION_LOST = WM_APP + 5;
+constexpr UINT WM_APP_OK = WM_APP + 3;      // payload started: the loader closes itself
+constexpr UINT WM_APP_PROGRESS = WM_APP + 4; // lparam = percent 0..100 (progress bar)
 
 constexpr int IDC_LICENSE = 101;
 constexpr int IDC_BTN_KEY = 102;
-constexpr int IDC_USER = 103;
-constexpr int IDC_PASS = 104;
-constexpr int IDC_BTN_LOGIN = 105;
-constexpr int IDC_BTN_REG = 106;
 constexpr int IDC_STATUS = 107;
 constexpr int IDC_PROGRESS = 108;
 
 HINSTANCE g_inst = nullptr;
-HWND g_hwnd = nullptr, g_license = nullptr, g_user = nullptr, g_pass = nullptr;
-HWND g_btnKey = nullptr, g_btnLogin = nullptr, g_btnReg = nullptr;
-HWND g_status = nullptr, g_progress = nullptr, g_title = nullptr, g_sub = nullptr, g_or = nullptr;
-HWND g_lblKey = nullptr, g_lblUser = nullptr, g_lblPass = nullptr, g_lblHint = nullptr;
-HFONT g_fTitle = nullptr, g_fSub = nullptr, g_fLabel = nullptr, g_fEdit = nullptr, g_fKeyBtn = nullptr, g_fSmallBtn = nullptr, g_fStatus = nullptr, g_fHint = nullptr;
+HWND g_hwnd = nullptr, g_license = nullptr;
+HWND g_btnKey = nullptr;
+HWND g_status = nullptr, g_progress = nullptr, g_title = nullptr, g_sub = nullptr;
+HWND g_lblKey = nullptr, g_lblHint = nullptr;
+HFONT g_fTitle = nullptr, g_fSub = nullptr, g_fLabel = nullptr, g_fEdit = nullptr, g_fKeyBtn = nullptr, g_fStatus = nullptr, g_fHint = nullptr;
 HBRUSH g_bg = nullptr;
 int g_dpi = 96;
 bool g_busy = false;
@@ -634,16 +897,16 @@ void set_status_ui(const std::wstring& text) { SetWindowTextW(g_status, text.c_s
 
 void set_busy_ui(bool busy) {
     g_busy = busy;
-    for (HWND h : {g_license, g_user, g_pass, g_btnKey, g_btnLogin, g_btnReg}) EnableWindow(h, !busy);
+    for (HWND h : {g_license, g_btnKey}) EnableWindow(h, !busy);
     SendMessageW(g_progress, PBM_SETMARQUEE, busy ? TRUE : FALSE, 0);
 }
 
 LRESULT CALLBACK edit_subclass(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR) {
     if (msg == WM_KEYDOWN && wparam == VK_RETURN) {
-        const int id = GetDlgCtrlID(hwnd);
-        const int button = (id == IDC_LICENSE) ? IDC_BTN_KEY : IDC_BTN_LOGIN;
-        PostMessageW(GetParent(hwnd), WM_COMMAND, MAKEWPARAM(button, BN_CLICKED), 0);
-        return 0;
+        if (GetDlgCtrlID(hwnd) == IDC_LICENSE) {
+            PostMessageW(GetParent(hwnd), WM_COMMAND, MAKEWPARAM(IDC_BTN_KEY, BN_CLICKED), 0);
+            return 0;
+        }
     }
     return DefSubclassProc(hwnd, msg, wparam, lparam);
 }
@@ -686,94 +949,45 @@ void worker_thread(int mode, std::wstring license_key, std::wstring username, st
     SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t));
     SecureZeroMemory(license_key.data(), license_key.size() * sizeof(wchar_t));
 
-    post_msg(WM_APP_STATUS, L"เข้าสู่ระบบสำเร็จ กำลังตรวจสอบไฟล์โปรแกรม...");
+    post_msg(WM_APP_STATUS, L"เข้าสู่ระบบสำเร็จ กำลังตรวจสอบไฟล์จากเซิร์ฟเวอร์...");
+    const std::wstring install_dir = desktop_install_dir();
     std::wstring payload;
-    if (!ensure_payload(PAYLOAD_EXE_NAME, payload, err, [](const wchar_t* s) { post_msg(WM_APP_STATUS, s); })) {
+    auto on_status = [](const wchar_t* s) { post_msg(WM_APP_STATUS, s); };
+    auto on_progress = [](int pct) { PostMessageW(g_hwnd, WM_APP_PROGRESS, 0, (LPARAM)pct); };
+    if (!install_payload(install_dir, payload, err, on_status, on_progress)) {
         finish_error(err);
         return;
     }
 
-    post_msg(WM_APP_STATUS, L"กำลังเปิดโปรแกรม...");
+    post_msg(WM_APP_STATUS, L"ดาวน์โหลดเสร็จแล้ว กำลังเปิดโปรแกรม...");
     HANDLE proc = launch_payload(payload, err);
     if (!proc) {
         finish_error(err);
         return;
     }
-    {
-        std::lock_guard<std::mutex> lock(g_payload_mutex);
-        g_payload = proc;
-    }
+    // LotusBot runs independently from here on: the loader closes itself as
+    // soon as the program has been started (WM_APP_OK -> DestroyWindow).
+    CloseHandle(proc);
     g_worker_busy = false;
     post_msg(WM_APP_OK, L"");
     return;
 }
 
-void monitor_thread() {
-    // Re-check the KeyAuth session every 60 s while the payload is running.
-    for (;;) {
-        HANDLE payload = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(g_payload_mutex);
-            payload = g_payload;
-        }
-        if (!payload || g_session_lost) return;
-        DWORD w = WaitForSingleObject(payload, 60000);
-        if (g_session_lost) return;
-        if (w == WAIT_OBJECT_0) {
-            // The user closed LotusBot: close the loader too instead of
-            // leaving it minimized forever.
-            {
-                std::lock_guard<std::mutex> lock(g_payload_mutex);
-                if (g_payload) {
-                    CloseHandle(g_payload);
-                    g_payload = nullptr;
-                }
-            }
-            PostMessageW(g_hwnd, WM_APP_PAYLOAD_EXIT, 0, 0);
-            return;
-        }
-        if (!g_app) return;
-        g_app->check();
-        if (!g_app->response.success || !g_app->authenticated()) {
-            g_session_lost = true;
-            {
-                std::lock_guard<std::mutex> lock(g_payload_mutex);
-                if (g_payload) TerminateProcess(g_payload, 1);
-            }
-            PostMessageW(g_hwnd, WM_APP_SESSION_LOST, 0, 0);
-            return;
-        }
-    }
-}
-
-void on_click(int mode) {
+void on_click() {
     if (g_busy) return;
-    wchar_t lic[512] = {}, user[256] = {}, pass[256] = {};
+    wchar_t lic[512] = {};
     GetWindowTextW(g_license, lic, 511);
-    GetWindowTextW(g_user, user, 255);
-    GetWindowTextW(g_pass, pass, 255);
     std::wstring license_key = trim(lic);
-    std::wstring username = trim(user);
-    std::wstring password = trim(pass);
-    SecureZeroMemory(pass, sizeof(pass));
+    SecureZeroMemory(lic, sizeof(lic));
 
-    if (mode == 0 && license_key.empty()) {
+    if (license_key.empty()) {
         set_status_ui(L"กรุณาใส่คีย์ลิขสิทธิ์ก่อนครับ");
         SetFocus(g_license);
         return;
     }
-    if (mode == 1 && (username.empty() || password.empty())) {
-        set_status_ui(L"กรุณาใส่ชื่อผู้ใช้และรหัสผ่านก่อนครับ");
-        SetFocus(username.empty() ? g_user : g_pass);
-        return;
-    }
-    if (mode == 2 && (license_key.empty() || username.empty() || password.empty() || username.size() < 4)) {
-        set_status_ui(L"สมัครสมาชิกต้องกรอกคีย์ลิขสิทธิ์ ชื่อผู้ใช้ (4 ตัวขึ้นไป) และรหัสผ่านให้ครบครับ");
-        return;
-    }
     set_busy_ui(true);
     set_status_ui(L"กำลังเชื่อมต่อเซิร์ฟเวอร์...");
-    std::thread(worker_thread, mode, license_key, username, password).detach();
+    std::thread(worker_thread, 0, license_key, std::wstring(), std::wstring()).detach();
 }
 
 void paint_centered_line(HDC dc, const std::wstring& text, COLORREF color, HFONT font, int x, int y, int w, int h) {
@@ -804,7 +1018,6 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         g_fLabel = make_font(12, FW_NORMAL);
         g_fEdit = make_font(14, FW_NORMAL);
         g_fKeyBtn = make_font(15, FW_BOLD);
-        g_fSmallBtn = make_font(11, FW_NORMAL);
         g_fStatus = make_font(11, FW_NORMAL);
         g_fHint = make_font(9, FW_NORMAL);
 
@@ -833,36 +1046,16 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         g_btnKey = button(L"เข้าสู่ระบบด้วยคีย์ลิขสิทธิ์", IDC_BTN_KEY, 28, 160, 484, 42);
         SendMessageW(g_btnKey, WM_SETFONT, (WPARAM)g_fKeyBtn, TRUE);
 
-        g_or = label(L"หรือใช้บัญชีชื่อผู้ใช้ (สำหรับผู้ที่สมัครสมาชิกไว้แล้ว)", 28, 214, 484, 20);
-        SendMessageW(g_or, WM_SETFONT, (WPARAM)g_fLabel, TRUE);
-
-        g_lblUser = label(L"ชื่อผู้ใช้", 28, 246, 84, 28);
-        g_user = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-                                 S(116), S(242), S(396), S(32), hwnd, (HMENU)(INT_PTR)IDC_USER, g_inst, nullptr);
-        SendMessageW(g_user, WM_SETFONT, (WPARAM)g_fEdit, TRUE);
-        SetWindowSubclass(g_user, edit_subclass, 2, 0);
-
-        g_lblPass = label(L"รหัสผ่าน", 28, 284, 84, 28);
-        g_pass = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD,
-                                 S(116), S(280), S(396), S(32), hwnd, (HMENU)(INT_PTR)IDC_PASS, g_inst, nullptr);
-        SendMessageW(g_pass, WM_SETFONT, (WPARAM)g_fEdit, TRUE);
-        SetWindowSubclass(g_pass, edit_subclass, 3, 0);
-
-        g_btnLogin = button(L"เข้าสู่ระบบ", IDC_BTN_LOGIN, 28, 320, 232, 36);
-        SendMessageW(g_btnLogin, WM_SETFONT, (WPARAM)g_fSmallBtn, TRUE);
-        g_btnReg = button(L"สมัครสมาชิก (ใช้คีย์ด้านบน)", IDC_BTN_REG, 268, 320, 244, 36);
-        SendMessageW(g_btnReg, WM_SETFONT, (WPARAM)g_fSmallBtn, TRUE);
-
         g_status = CreateWindowExW(0, L"STATIC", L"พร้อมทำงาน", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX,
-                                   S(28), S(366), S(484), S(34), hwnd, (HMENU)(INT_PTR)IDC_STATUS, g_inst, nullptr);
+                                   S(28), S(216), S(484), S(40), hwnd, (HMENU)(INT_PTR)IDC_STATUS, g_inst, nullptr);
         SendMessageW(g_status, WM_SETFONT, (WPARAM)g_fStatus, TRUE);
 
         g_progress = CreateWindowExW(0, PROGRESS_CLASSW, nullptr, WS_CHILD | WS_VISIBLE | PBS_MARQUEE,
-                                     S(28), S(404), S(484), S(12), hwnd, (HMENU)(INT_PTR)IDC_PROGRESS, g_inst, nullptr);
+                                     S(28), S(262), S(484), S(12), hwnd, (HMENU)(INT_PTR)IDC_PROGRESS, g_inst, nullptr);
         SendMessageW(g_progress, PBM_SETMARQUEE, FALSE, 0);
         SendMessageW(g_progress, PBM_SETBARCOLOR, 0, kBlue);
 
-        g_lblHint = label(L"Loader ไม่เก็บรหัสผ่านของคุณ · ต้องมีอินเทอร์เน็ตเพื่อตรวจสอบสิทธิ์", 28, 424, 484, 18);
+        g_lblHint = label(L"Loader ไม่เก็บข้อมูลของคุณ · ต้องมีอินเทอร์เน็ตเพื่อตรวจสอบสิทธิ์", 28, 282, 484, 18);
         SendMessageW(g_lblHint, WM_SETFONT, (WPARAM)g_fHint, TRUE);
 
         SetFocus(g_license);
@@ -874,7 +1067,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         SetBkColor(dc, RGB(255, 255, 255));
         if (ctl == g_title) SetTextColor(dc, kBlue);
         else if (ctl == g_status) SetTextColor(dc, kText);
-        else if (ctl == g_lblHint || ctl == g_or) SetTextColor(dc, kMuted);
+        else if (ctl == g_lblHint) SetTextColor(dc, kMuted);
         else SetTextColor(dc, kText);
         return (INT_PTR)g_bg;
     }
@@ -887,9 +1080,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     case WM_COMMAND: {
         const int id = LOWORD(wparam);
         if (HIWORD(wparam) == BN_CLICKED) {
-            if (id == IDC_BTN_KEY) on_click(0);
-            else if (id == IDC_BTN_LOGIN) on_click(1);
-            else if (id == IDC_BTN_REG) on_click(2);
+            if (id == IDC_BTN_KEY) on_click();
             else if (id == IDCANCEL) PostMessageW(hwnd, WM_CLOSE, 0, 0);
         }
         return 0;
@@ -899,6 +1090,18 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         if (text) {
             set_status_ui(text);
             delete[] text;
+        }
+        return 0;
+    }
+    case WM_APP_PROGRESS: {
+        const int pct = (int)lparam;
+        if (pct < 0) {
+            SendMessageW(g_progress, PBM_SETPOS, 0, 0);
+            SendMessageW(g_progress, PBM_SETMARQUEE, TRUE, 0);
+        } else {
+            SendMessageW(g_progress, PBM_SETMARQUEE, FALSE, 0);
+            SendMessageW(g_progress, PBM_SETRANGE32, 0, 100);
+            SendMessageW(g_progress, PBM_SETPOS, (WPARAM)(pct > 100 ? 100 : pct), 0);
         }
         return 0;
     }
@@ -912,48 +1115,15 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         return 0;
     }
     case WM_APP_OK: {
-        set_busy_ui(false);
-        set_status_ui(L"โปรแกรมทำงานอยู่ — กรุณาอย่าปิดหน้าต่างนี้");
-        SetWindowTextW(hwnd, L"LotusBot Loader — กำลังทำงาน");
-        for (HWND h : {g_license, g_user, g_pass, g_btnKey, g_btnLogin, g_btnReg}) EnableWindow(h, FALSE);
-        // keep the loader alive for the session watchdog, but get it out of the way
-        ShowWindow(hwnd, SW_MINIMIZE);
-        std::thread(monitor_thread).detach();
-        return 0;
-    }
-    case WM_APP_PAYLOAD_EXIT: {
-        DestroyWindow(hwnd);
-        return 0;
-    }
-    case WM_APP_SESSION_LOST: {
-        ShowWindow(hwnd, SW_RESTORE);
-        set_status_ui(L"สิทธิ์การใช้งานสิ้นสุดลง — โปรแกรมถูกปิด");
-        MessageBoxW(hwnd, L"สิทธิ์การใช้งานของคุณหมดอายุหรือถูกยกเลิก กรุณาเข้าสู่ระบบใหม่", L"LotusBot Loader", MB_OK | MB_ICONWARNING);
+        // LotusBot is running: close the loader right away.
         DestroyWindow(hwnd);
         return 0;
     }
     case WM_CLOSE: {
-        HANDLE payload = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(g_payload_mutex);
-            payload = g_payload;
-        }
-        if (payload) {
-            const int r = MessageBoxW(hwnd, L"โปรแกรมกำลังทำงานอยู่ ต้องการปิดทั้ง Loader และโปรแกรมหรือไม่?", L"LotusBot Loader", MB_YESNO | MB_ICONQUESTION);
-            if (r != IDYES) return 0;
-            TerminateProcess(payload, 0);
-        }
         DestroyWindow(hwnd);
         return 0;
     }
     case WM_DESTROY: {
-        {
-            std::lock_guard<std::mutex> lock(g_payload_mutex);
-            if (g_payload) {
-                CloseHandle(g_payload);
-                g_payload = nullptr;
-            }
-        }
         PostQuitMessage(0);
         return 0;
     }
@@ -990,7 +1160,7 @@ int run_gui() {
     ReleaseDC(nullptr, screen);
     if (g_dpi < 96) g_dpi = 96;
 
-    RECT rc{0, 0, S(540), S(456)};
+    RECT rc{0, 0, S(540), S(320)};
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRectEx(&rc, style, FALSE, 0);
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"LotusBot Loader", style, CW_USEDEFAULT, CW_USEDEFAULT,
@@ -1026,8 +1196,10 @@ int run_selftest(const std::wstring& out_path) {
         write_log(out_path, log);
     };
     add(L"LotusBot Loader selftest");
+    add(L"version: " + widen_utf8(skCrypt(KA_APP_VERSION).decrypt()));
     add(L"exe: " + exe_path());
-    add(L"payload url source: " + std::wstring(payload_url().empty() ? L"(empty - local file)" : L"(configured)"));
+    add(L"install dir: " + desktop_install_dir());
+    add(L"manifest url: " + manifest_url());
 
     std::wstring reason;
     add(std::wstring(L"anti-debug: ") + (guard::detected(&reason) ? (L"DETECTED " + reason) : L"clean"));
@@ -1077,14 +1249,32 @@ int run_selftest(const std::wstring& out_path) {
     add(L"authenticated: true");
 
     std::wstring payload;
-    ok = ensure_payload(PAYLOAD_EXE_NAME, payload, err, nullptr);
+    const std::wstring install_dir = desktop_install_dir();
+    ok = install_payload(install_dir, payload, err, nullptr, nullptr);
     if (!ok) {
         add(L"payload: FAIL " + err);
         add(L"RESULT: FAIL (payload)");
         return 1;
     }
-    add(L"payload ready: " + std::wstring(env_string(L"LOTUS_TEST_PAYLOAD_NAME").empty() ? std::wstring(PAYLOAD_EXE_NAME) : env_string(L"LOTUS_TEST_PAYLOAD_NAME")) +
-        L" size=" + std::to_wstring(file_size(payload)) + L" sha256=" + widen_utf8(sha256_file_hex(payload)));
+    add(L"payload ready: " + payload + L" size=" + std::to_wstring(file_size(payload)) +
+        L" sha256=" + widen_utf8(sha256_file_hex(payload)));
+    {
+        WIN32_FIND_DATAW fd{};
+        HANDLE hf = FindFirstFileW((install_dir + L"\\*").c_str(), &fd);
+        int count = 0;
+        std::wstring names;
+        if (hf != INVALID_HANDLE_VALUE) {
+            do {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                    ++count;
+                    if (!names.empty()) names += L", ";
+                    names += fd.cFileName;
+                }
+            } while (FindNextFileW(hf, &fd));
+            FindClose(hf);
+        }
+        add(L"installed files (" + std::to_wstring(count) + L"): " + names);
+    }
 
     if (env_string(L"LOTUS_TEST_LAUNCH") != L"0") {
         HANDLE proc = launch_payload(payload, err);
@@ -1150,9 +1340,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         return 0;
     }
 
-    guard::start_watchdog([]() {
-        if (g_payload) TerminateProcess(g_payload, 0);
-    });
+    guard::start_watchdog([]() {});
 
     int rc = run_gui();
     if (single) CloseHandle(single);

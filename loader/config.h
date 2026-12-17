@@ -17,7 +17,7 @@
 #endif
 #ifndef KA_APP_VERSION
 // Must match: KeyAuth Dashboard -> Settings -> App Config -> Application Version
-#define KA_APP_VERSION  "1.0"
+#define KA_APP_VERSION  "1.1"
 #endif
 #ifndef KA_API_URL
 #define KA_API_URL      "https://keyauth.win/api/1.3/"
@@ -26,30 +26,31 @@
 #define KA_PATH         ""
 #endif
 
-// ---- Payload (the Python app that the loader starts after login) -----------
-// The loader looks for LotusBot.exe in the SAME folder as LotusBotLoader.exe.
+// ---- Payload (server-side manifest: program + data files) ------------------
+// After login the loader downloads the payload manifest and installs everything
+// into  <Desktop>\LotusBotTH  (created automatically):
+//   - LotusBot.exe                (mode "exe":  replaced whenever sha256 differs)
+//   - data ไฟล์: ข้อมูล.xlsx, ข้อมูลรับที่ร้าน.xlsx, checkinfo.xlsx,
+//     address.ini, อ่านก่อนใช้.txt   (mode "data": downloaded only when missing,
+//     an existing file is never overwritten because it holds the user's data)
+// Then it starts  <Desktop>\LotusBotTH\LotusBot.exe.
+//
+// The file is hosted in the GitHub repository (payload/ folder):
+//   https://raw.githubusercontent.com/<user>/<repo>/main/payload/manifest.json
+// manifest.json format:
+//   { "version": "1.1",
+//     "base_url": "https://raw.githubusercontent.com/<user>/<repo>/main/payload/",
+//     "files": [ { "name": "LotusBot.exe", "sha256": "...", "size": 69810688, "mode": "exe" }, ... ] }
 #ifndef PAYLOAD_EXE_NAME
 #define PAYLOAD_EXE_NAME   L"LotusBot.exe"
 #endif
 
-// Optional: direct link to a newer LotusBot.exe (GitHub Release asset, your own
-// server, ...). Leave empty ("") to use the LotusBot.exe that sits next to the
-// loader. When set, the loader compares the remote file size with the local
-// file and downloads/replaces LotusBot.exe only when they differ.
-// Example: L"https://github.com/<user>/<repo>/releases/latest/download/LotusBot.exe"
-#ifndef PAYLOAD_URL
-#define PAYLOAD_URL        L""
+#ifndef PAYLOAD_MANIFEST_URL
+#define PAYLOAD_MANIFEST_URL L"https://raw.githubusercontent.com/NretCx/lotus-bot/main/payload/manifest.json"
 #endif
 
-// Optional: KeyAuth Dashboard -> Files -> file ID (needs a paid KeyAuth plan
-// with the "File (download)" function enabled). Used only when PAYLOAD_URL is
-// empty. Leave empty to disable.
-#ifndef PAYLOAD_FILE_ID
-#define PAYLOAD_FILE_ID    ""
-#endif
-
-// Optional: if non-empty, the downloaded/loaded payload's SHA-256 (lowercase
-// hex) must match exactly, otherwise the loader refuses to start it.
+// Optional extra check for LotusBot.exe (lowercase hex). The manifest already
+// carries a sha256 per file; this is only an additional local override.
 #ifndef PAYLOAD_SHA256
 #define PAYLOAD_SHA256     ""
 #endif

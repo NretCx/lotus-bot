@@ -1,4 +1,4 @@
-# LotusBot + LotusLoader
+﻿# LotusBot + LotusLoader
 
 > บอทสั่งซื้อหลายบัญชีสำหรับ Lotuss (Tkinter GUI ภาษาไทย + Playwright) และตัวเปิดโปรแกรมที่ป้องกันด้วยลิขสิทธิ์ KeyAuth 1.3 (C++ x64, Win32 GUI)
 
@@ -35,7 +35,7 @@
 | ส่วน | ไฟล์ | หน้าที่ |
 |---|---|---|
 | โปรแกรมหลัก | `LotusBot.exe` (จาก `app_gui.py` + `lotus_bot.py`) | GUI ภาษาไทยสำหรับสั่งซื้อหลายบัญชีพร้อมกันจากไฟล์ Excel — ล็อกอิน, เลือกสาขา, ใส่สินค้า, กรอกที่อยู่, เลือกรอบส่ง, ใช้คูปอง/คอยน์, สั่งซื้อ, เขียนเลขออเดอร์กลับลง Excel |
-| ตัวเปิดโปรแกรม | `LotusLoader.exe` (จาก `loader\\`) | ตรวจสอบลิขสิทธิ์กับ KeyAuth ก่อน แล้วจึงดาวน์โหลด/เปิด `LotusBot.exe` — มีระบบป้องกันดีบักเกอร์, ตรวจเวอร์ชันและอัปเดตตัวเอง, ตรวจสิทธิ์ซ้ำทุก 60 วินาที |
+| ตัวเปิดโปรแกรม | `LotusLoader.exe` (จาก `loader\\`) | ตรวจสอบลิขสิทธิ์ (คีย์ลิขสิทธิ์) กับ KeyAuth ก่อน แล้วจึงดาวน์โหลด/ตรวจไฟล์และเปิด `LotusBot.exe` — จากนั้น Loader จะปิดตัวเองทันที (มีระบบป้องกันดีบักเกอร์, ตรวจเวอร์ชันและอัปเดตตัวเอง) |
 
 ```
 +------------------+     license / session      +-------------------+
@@ -44,14 +44,25 @@
 +---------+--------+                            +-------------------+
           |  after successful login
           v
-  ดาวน์โหลด/ตรวจสอบ LotusBot.exe (ในโฟลเดอร์เดียวกัน หรือตาม PAYLOAD_URL)
+  ดาวน์โหลด payload/manifest.json จากฝั่งเซิร์ฟเวอร์ (repo) → "กำลังดาวน์โหลดโปรแกรม (Downloading)..."
+          |
+          v
+  สร้าง Desktop\LotusBotTH แล้ววาง LotusBot.exe + ไฟล์ข้อมูล (ตรวจ SHA-256 ทุกไฟล์)
           |
           v
 +------------------+    Playwright (Chromium)   +-------------------+
 |  LotusBot.exe    | -------------------------> |  www.lotuss.com   |
 |  (Tkinter GUI)   |                            +-------------------+
-+------------------+
++------------------+   (รันจาก Desktop\LotusBotTH)
+          ^
+          |  ตรวจ GitHub Releases ตอนเปิดโปรแกรม → ถ้ามีเวอร์ชันใหม่
+          |  ขึ้นแถบสีเหลือง "มีโปรแกรมเวอร์ชันใหม่ ..." + ปุ่ม "อัปเดตเลย"
+          |  (ดาวน์โหลด LotusBot.exe ตัวใหม่จาก payload/manifest.json)
+          |
+  (Loader ปิดตัวเองทันทีหลังเปิด LotusBot สำเร็จ)
 ```
+
+ไฟล์ที่แจกในหน้า Releases มี **`LotusLoader.exe` ตัวเดียว** — ตัวโปรแกรมกับไฟล์ข้อมูลทั้งหมดถูกเสิร์ฟจากโฟลเดอร์ `payload/` ของ repo นี้ (เหมือน server side)
 
 ---
 
@@ -69,16 +80,20 @@
 - ไม่เพิ่มสินค้า/จำนวนเพื่อให้ถึงขั้นต่ำคูปอง — ถ้ายอดไม่ถึงขั้นต่ำจะข้ามคูปองและแจ้ง "ราคาไม่ถึง ขั้นต่ำ … บาท ไม่สามารถใช้คูปองได้"
 - เขียนเลขออเดอร์ (`EXCEL_ORDER_COLUMN = 9`, คอลัมน์ I `ออเดอร์เสร็จสิ้น`) กลับลงไฟล์ Excel
 - ตรวจสอบสภาพแวดล้อม/โครเมียมอัตโนมัติ (ดาวน์โหลด Chromium ครั้งแรกให้)
+- **แจ้งเตือนอัปเดตในแอป:** ตอนเปิดโปรแกรมจะเช็ก GitHub Releases (latest) แบบเบื้องหลัง ถ้ามีเวอร์ชันใหม่กว่าจะขึ้นแถบสีเหลืองใต้หัวโปรแกรม "มีโปรแกรมเวอร์ชันใหม่ vX.Y พร้อมอัปเดต" พร้อมปุ่ม **"อัปเดตเลย"** — ดาวน์โหลด `LotusBot.exe` ตัวใหม่ (จาก asset ของ release ถ้ามี หรือจาก `payload/manifest.json` ของ repo ซึ่งเป็นชุดเดียวกับที่ Loader ใช้), ตรวจ SHA-256, สลับไฟล์ (ตัวเดิมเป็น `LotusBot.exe.old` แล้วลบตอนเปิดครั้งถัดไป) และเปิดเวอร์ชันใหม่ให้เอง (เวอร์ชันปัจจุบันแสดงมุมขวาบนของหัวโปรแกรม)
 - โหมดทดสอบตัวเอง: `LotusBot.exe --selftest <ไฟล์ผลลัพธ์>`
 
 **ตัวเปิดโปรแกรม (LotusLoader.exe)**
 
-- ตรวจลิขสิทธิ์ KeyAuth 1.3: **คีย์ลิขสิทธิ์**, **ชื่อผู้ใช้ + รหัสผ่าน**, หรือ **สมัครสมาชิก** (ใช้คีย์ด้านบน)
+- ตรวจลิขสิทธิ์ KeyAuth 1.3 ด้วย **คีย์ลิขสิทธิ์** อย่างเดียว (ไม่มีช่องชื่อผู้ใช้/รหัสผ่าน/สมัครสมาชิกแล้ว)
 - ตรวจเวอร์ชันก่อนเรียก SDK (`preflight`) — ถ้าเซิร์ฟเวอร์ตอบ `invalidver` จะดาวน์โหลดตัวใหม่จาก `downloadLink` มาแทนที่ตัวเองแล้วเปิดใหม่ (ไม่ค้างที่กล่องข้อความของ SDK)
 - ตรวจAnti-Debug: `IsDebuggerPresent`, `CheckRemoteDebuggerPresent`, `NtQueryInformationProcess` (DebugPort / DebugFlags / DebugObjectHandle), PEB `NtGlobalFlag`, ชื่อหน้าต่าง/โปรเซสของดีบักเกอร์
-- ตรวจไฟล์ `LotusBot.exe` ก่อนเปิด: ต้องเป็นไฟล์ PE (`MZ`) และมีขนาดขั้นต่ำ, ถ้าตั้ง `PAYLOAD_URL` จะเทียบขนาดกับเซิร์ฟเวอร์และดาวน์โหลดใหม่เมื่อไม่ตรง, ตรวจ SHA-256 ได้ถ้าตั้ง `PAYLOAD_SHA256`
-- ตรวจสิทธิ์ซ้ำทุก 60 วินาที — ถ้าสิทธิ์หมด/ถูกเพิกถอน จะปิด `LotusBot.exe` และแสดงสถานะบน Loader
-- Single instance (เปิดได้ทีละตัว), watchdog, ย่อหน้าต่างลง auto เมื่อโปรแกรมหลักทำงาน, ปิด Loader พร้อมโปรแกรมหลัก
+- **โหลดทุกอย่างจากฝั่งเซิร์ฟเวอร์ (server-side payload):** หลังล็อกอินสำเร็จ Loader จะอ่าน `payload/manifest.json` (รายชื่อไฟล์ + SHA-256 + ขนาด) แล้วดาวน์โหลดไปไว้ใน **`Desktop\LotusBotTH`** (สร้างโฟลเดอร์ให้อัตโนมัติ) พร้อมแสดงสถานะ "กำลังดาวน์โหลดโปรแกรม (Downloading)..." และแถบความคืบหน้าเป็นเปอร์เซ็นต์
+  - `LotusBot.exe`: ถ้า SHA-256 ในเครื่องไม่ตรงกับ manifest จะดาวน์โหลดตัวใหม่มาแทน (อัปเดตอัตโนมัติทุกครั้งที่เปิด Loader)
+  - ไฟล์ข้อมูล (`ข้อมูล.xlsx`, `ข้อมูลรับที่ร้าน.xlsx`, `checkinfo.xlsx`, `address.ini`, `อ่านก่อนใช้.txt`): ดาวน์โหลดเฉพาะเมื่อยังไม่มีไฟล์ — **ไม่เขียนทับไฟล์ของผู้ใช้เด็ดขาด**
+  - ทุกไฟล์ตรวจ SHA-256 กับ manifest ก่อนบันทึก และตรวจไฟล์โปรแกรมว่าเป็น PE (`MZ`) + ขนาดขั้นต่ำ
+- **เปิด `LotusBot.exe` สำเร็จแล้ว Loader จะปิดตัวเองทันที** (ไม่ย่อค้างไว้) — โปรแกรมหลักทำงานต่อได้เอง
+- Single instance (เปิดได้ทีละตัว), watchdog
 - ข้อความสำคัญในไบนารีถูกเข้ารหัสตอนคอมไพล์ (`skCrypt` / `enable_secure_strings()`)
 
 ---
@@ -89,16 +104,25 @@
 lotus-bot/
 ├── app_gui.py               # GUI ภาษาไทย (Tkinter)
 ├── lotus_bot.py             # เอนจิน: อ่าน Excel, ล็อกอิน, ตะกร้า, ที่อยู่, รอบส่ง, คูปอง, คอยน์, สั่งซื้อ
+├── updater.py               # ตรวจ GitHub Releases + แจ้งเตือน/ดาวน์โหลด/สลับไฟล์อัปเดตในแอป
 ├── lotus.ico                # ไอคอนโปรแกรม
 ├── ข้อมูล.xlsx              # (ผู้ใช้เตรียมเอง) รายการสั่งซื้อ — ไม่อยู่ใน repo
 ├── ข้อมูลรับที่ร้าน.xlsx      # (ผู้ใช้เตรียมเอง) รายการรับที่ร้าน — ไม่อยู่ใน repo
 ├── address.ini              # (ผู้ใช้เตรียมเอง) ค่าตั้งที่อยู่ — ไม่อยู่ใน repo
 ├── build.bat                # สคริปต์ build แบบ PyInstaller (ทางเลือก)
 ├── LotusBot.spec            # สเปก PyInstaller
+├── payload/                 # ฝั่งเซิร์ฟเวอร์ (Loader ดาวน์โหลดจากที่นี่)
+│   ├── manifest.json        # รายชื่อไฟล์ + SHA-256 + ขนาด (base_url ชี้มาที่โฟลเดอร์นี้)
+│   ├── LotusBot.exe         # โปรแกรมหลักเวอร์ชันล่าสุด
+│   ├── ข้อมูล.xlsx           # ไฟล์ตัวอย่าง (หัวคอลัมน์ A–J ไม่มีข้อมูลจริง)
+│   ├── ข้อมูลรับที่ร้าน.xlsx  # ไฟล์ตัวอย่างโหมดรับที่ร้าน
+│   ├── checkinfo.xlsx       # ไฟล์ตัวอย่างหน้าต่างตรวจคูปอง
+│   ├── address.ini          # ตัวอย่างค่าตั้งที่อยู่ (เว้นว่าง)
+│   └── อ่านก่อนใช้.txt        # คู่มือเริ่มต้น
 ├── loader/
-│   ├── main.cpp             # LotusLoader (Win32 GUI, KeyAuth, self-update, payload, selftest)
+│   ├── main.cpp             # LotusLoader (Win32 GUI, KeyAuth, self-update, payload manifest, selftest)
 │   ├── anti_debug.h / .cpp  # ตัวตรวจดีบักเกอร์และ watchdog
-│   ├── config.h             # ค่าตั้งค่าแอป (App Name / Owner ID / Version / URL / PAYLOAD_*)
+│   ├── config.h             # ค่าตั้งค่าแอป (App Name / Owner ID / Version / URL / PAYLOAD_MANIFEST_URL)
 │   ├── resource.rc          # ไอคอน + version info
 │   ├── build_loader.bat     # สคริปต์ build (VS2022 x64, static libs)
 │   └── sdk/                 # KeyAuth C++ SDK 1.3 (x64, ต้องดาวน์โหลดแยก)
@@ -106,10 +130,10 @@ lotus-bot/
 ```
 
 > **หมายเหตุ:**
-> - repo นี้มี **ซอร์สโค้ดของ Loader** (`loader/`) และเอกสาร — ไฟล์ `.exe` ที่ build แล้วจะแจกจ่ายผ่าน Releases (ถ้ามี)
-> - **ไม่มี** ไฟล์ข้อมูลผู้ใช้ (`ข้อมูล.xlsx`, `ข้อมูลรับที่ร้าน.xlsx`, `address.ini`, `gui_prefs.json`, `checkinfo.xlsx`, `backup_excel/`) และไม่มีคีย์ลิขสิทธิ์/รหัสผ่าน/Application Secret ใด ๆ
+> - repo นี้มี **ซอร์สโค้ดของ Loader** (`loader/`), **payload** (`payload/`) และเอกสาร — หน้า Releases มีแค่ `LotusLoader.exe`
+> - **ไม่มี** ไฟล์ข้อมูลผู้ใช้จริง (`ข้อมูล.xlsx`, `ข้อมูลรับที่ร้าน.xlsx`, `address.ini`, `gui_prefs.json`, `checkinfo.xlsx`, `backup_excel/`) — ไฟล์ใน `payload/` เป็นไฟล์ตัวอย่างที่สร้างใหม่ (ไม่มีเบอร์/ชื่อ/ที่อยู่จริง) และไม่มีคีย์ลิขสิทธิ์/รหัสผ่าน/Application Secret ใด ๆ
 > - โฟลเดอร์ `loader/sdk/` (KeyAuth C++ SDK 1.3, ไลบรารีของบุคคลที่สาม) ไม่ได้แนบมา — ดาวน์โหลดจาก KeyAuth แล้ววางไว้ที่ `loader/sdk/` ก่อน build
-> - ซอร์สโค้ดของโปรแกรมหลัก (`app_gui.py`, `lotus_bot.py`) เป็นโค้ดภายในของผู้พัฒนา ไม่ได้เผยแพร่ใน repo นี้
+> - ซอร์สโค้ดของโปรแกรมหลัก (`app_gui.py`, `lotus_bot.py`, `updater.py`) เป็นโค้ดภายในของผู้พัฒนา ไม่ได้เผยแพร่ใน repo นี้ — ผู้ใช้ทั่วไปดาวน์โหลด `LotusLoader.exe` จาก Releases แล้วให้ Loader โหลดโปรแกรม/ข้อมูลจาก `payload/` ให้เอง
 
 ---
 
@@ -164,7 +188,7 @@ python -m nuitka --onefile --msvc=latest --low-memory `
   --nofollow-import-to=pytest --nofollow-import-to=numpy `
   --nofollow-import-to=matplotlib --nofollow-import-to=PIL.ImageTk `
   --company-name=LotusBot --product-name=LotusBot `
-  --file-version=1.0.0.0 --product-version=1.0.0.0 `
+  --file-version=1.1.0.0 --product-version=1.1.0.0 `
   --file-description=LotusBot app_gui.py
 ```
 
@@ -197,22 +221,24 @@ loader\\bin\\LotusLoader.exe
 ```cpp
 #define KA_APP_NAME      "ชื่อแอปใน KeyAuth"
 #define KA_OWNER_ID      "Owner ID ของแอป"
-#define KA_APP_VERSION   "1.0"                         // ต้องตรงกับ Application Version ใน Dashboard
+#define KA_APP_VERSION   "1.1"                         // ต้องตรงกับ Application Version ใน Dashboard
 #define KA_API_URL       "https://keyauth.win/api/1.3/"
 #define KA_PATH          ""
 
-#define PAYLOAD_EXE_NAME L"LotusBot.exe"               // ชื่อไฟล์โปรแกรมหลักที่อยู่ข้าง Loader
-#define PAYLOAD_URL      L""                           // ลิงก์ตรงไปยัง LotusBot.exe (เว้นว่าง = ใช้ไฟล์ข้าง Loader)
-#define PAYLOAD_FILE_ID  ""                            // (ทางเลือก) file id สำหรับ KeyAuth Files
-#define PAYLOAD_SHA256   ""                            // (ทางเลือก) SHA-256 ของ LotusBot.exe ที่คาดหวัง
+#define PAYLOAD_EXE_NAME     L"LotusBot.exe"
+#define PAYLOAD_MANIFEST_URL L"https://raw.githubusercontent.com/NretCx/lotus-bot/main/payload/manifest.json"
+#define PAYLOAD_SHA256       ""                        // (ทางเลือก) ตรวจ LotusBot.exe ซ้ำอีกชั้น
 ```
+
+> ทุกครั้งที่ build `LotusBot.exe` ใหม่: อัปเดต `payload/LotusBot.exe` + `payload/manifest.json` (SHA-256/ขนาด) ใน repo แล้วผู้ใช้ทุกคนจะได้เวอร์ชันใหม่ทันทีที่เปิด Loader หรือกด "อัปเดตเลย" ในแอป — ไม่ต้อง build Loader ใหม่ถ้าไม่ได้แก้ตัว Loader
 
 ทดสอบ Loader แบบไม่มีหน้าต่าง:
 
 ```powershell
-# ต้องมีไฟล์ LotusBot.exe อยู่ในโฟลเดอร์เดียวกับ LotusLoader.exe
+# selftest จะโหลด manifest จากฝั่งเซิร์ฟเวอร์จริง แล้วติดตั้งลงโฟลเดอร์ที่กำหนด
 $env:LOTUS_TEST_LICENSE_FILE = "C:\\path\\to\\license.txt"
 $env:LOTUS_TEST_LAUNCH = "0"
+$env:LOTUS_INSTALL_DIR = "C:\\Temp\\LotusBotTH_test"      # ถ้าไม่ตั้ง = Desktop\LotusBotTH
 .\\LotusLoader.exe --selftest selftest_loader.txt
 Get-Content selftest_loader.txt     # ต้องลงท้ายด้วย RESULT: PASS
 ```
@@ -223,8 +249,8 @@ Get-Content selftest_loader.txt     # ต้องลงท้ายด้วย
 |---|---|
 | `LOTUS_TEST_LICENSE` / `LOTUS_TEST_LICENSE_FILE` | คีย์ลิขสิทธิ์สำหรับ selftest |
 | `LOTUS_TEST_LAUNCH=0` | ไม่ต้องเปิดโปรแกรมหลักหลังล็อกอินสำเร็จ |
-| `LOTUS_TEST_PAYLOAD_NAME` | เปลี่ยนชื่อไฟล์โปรแกรมหลักที่ใช้ทดสอบ |
-| `LOTUS_PAYLOAD_URL` | ทับค่า `PAYLOAD_URL` ในตอนรัน |
+| `LOTUS_INSTALL_DIR` | เปลี่ยนโฟลเดอร์ปลายทาง (ค่าเริ่มต้น `Desktop\LotusBotTH`) |
+| `LOTUS_PAYLOAD_MANIFEST_URL` | ทับค่า `PAYLOAD_MANIFEST_URL` ในตอนรัน (เช่น ชี้ไปเซิร์ฟเวอร์ทดสอบในเครื่อง) |
 | `LOTUS_PAYLOAD_SHA256` | ทับค่า `PAYLOAD_SHA256` ในตอนรัน |
 | `LOTUS_SELFTEST_OUT` | ใช้ภายใน: ส่งต่อ path ผล selftest ไปยังตัวที่อัปเดตแล้ว |
 
@@ -236,10 +262,10 @@ Get-Content selftest_loader.txt     # ต้องลงท้ายด้วย
 2. **Manage Apps → สร้างแอป** ตั้งชื่อแอป, จด **Owner ID** (Account Owner ID) และ **Application Name**
    - Application Secret **ไม่ต้องใช้** กับ KeyAuth 1.3 (SDK 1.3 ใช้แค่ App Name, Owner ID, Version, URL, Path) — อย่าใส่ Secret ลงในไคลเอนต์หรือ repo
 3. **Settings → App Config**
-   - `Application Version` ใส่ `1.0` (ต้องตรงกับ `KA_APP_VERSION` ใน `loader\\config.h` ทุกครั้งที่ออกเวอร์ชันใหม่)
+   - `Application Version` ใส่ `1.1` (ต้องตรงกับ `KA_APP_VERSION` ใน `loader\\config.h` ทุกครั้งที่ออกเวอร์ชันใหม่)
    - `Auto-Update Download Link` ใส่ลิงก์ตรงไปยัง `LotusLoader.exe` เวอร์ชันใหม่ (เช่น GitHub Releases asset) — ใช้เมื่อ Dashboard แจ้ง `invalidver`
 4. **Licenses → สร้างคีย์** (เช่น Expiry 30 วัน, จำนวน 1) แล้วคัดลอกคีย์เก็บไว้ให้ผู้ใช้ (อย่าแชร์คีย์ต่อสาธารณะ)
-5. (ทางเลือก) **Users** ดูผู้ใช้ที่สมัครผ่าน Loader, **Sessions** ดูเซสชันที่ล็อกอินอยู่
+5. (ทางเลือก) **Sessions** ดูเซสชันที่ล็อกอินอยู่
 6. **แก้ `loader\\config.h`** ให้ `KA_APP_NAME`, `KA_OWNER_ID`, `KA_APP_VERSION` ตรงกับข้อ 2–3 แล้ว build ใหม่ด้วย `loader\\build_loader.bat`
 
 > แพลน Tester: เมนู Files / Variables / Webhooks / Rules / Subscriptions เป็นของแพลน Premium — ในโปรเจกต์นี้จึงไม่พึ่ง Files/Variables ของ KeyAuth แต่ใช้ **GitHub Releases** หรือไฟล์ข้าง Loader แทน
@@ -256,41 +282,68 @@ Get-Content selftest_loader.txt     # ต้องลงท้ายด้วย
 
 ---
 
-## การปล่อยไฟล์ LotusBot.exe ผ่าน GitHub Releases
+## ฝั่งเซิร์ฟเวอร์: โฟลเดอร์ `payload/` (Loader โหลดจากที่นี่)
 
-Loader ดาวน์โหลด `LotusBot.exe` อัตโนมัติได้เมื่อตั้ง `PAYLOAD_URL` (ไม่ต้องใช้ KeyAuth Files):
+หน้า Releases มีแค่ **`LotusLoader.exe`** ส่วนโปรแกรมกับไฟล์ข้อมูลถูกเสิร์ฟจากโฟลเดอร์ `payload/` ของ repo (branch `main`):
 
-1. สร้าง Release ใหม่ (เช่น tag `v1.0`) แล้วแนบไฟล์ `LotusBot.exe`
-2. คัดลอกลิงก์ตรงของ asset: `https://github.com/<owner>/<repo>/releases/latest/download/LotusBot.exe`
-3. ใส่ใน `loader\\config.h`:
-   ```cpp
-   #define PAYLOAD_URL L"https://github.com/<owner>/<repo>/releases/latest/download/LotusBot.exe"
-   ```
-   (หรือใส่ `PAYLOAD_SHA256` เป็น SHA-256 ของไฟล์เพื่อตรวจความถูกต้อง)
-4. build Loader ใหม่ — ตอนรัน Loader จะเช็กขนาดไฟล์กับเซิร์ฟเวอร์ (HEAD) และดาวน์โหลดใหม่เมื่อขนาดไม่ตรง, ตรวจไฟล์ว่าเป็น PE และขนาดขั้นต่ำก่อนเปิด
+```
+payload/
+├── manifest.json
+├── LotusBot.exe
+├── ข้อมูล.xlsx
+├── ข้อมูลรับที่ร้าน.xlsx
+├── checkinfo.xlsx
+├── address.ini
+└── อ่านก่อนใช้.txt
+```
 
-> ถ้าไม่ตั้ง `PAYLOAD_URL` Loader จะเปิด `LotusBot.exe` ที่อยู่ในโฟลเดอร์เดียวกับ `LotusLoader.exe` (ตรวจไฟล์ก่อนเปิดเหมือนกัน)
+`manifest.json`:
+
+```json
+{
+  "version": "1.1",
+  "base_url": "https://raw.githubusercontent.com/NretCx/lotus-bot/main/payload/",
+  "files": [
+    { "name": "LotusBot.exe", "mode": "exe", "size": 69810688, "sha256": "…" },
+    { "name": "ข้อมูล.xlsx", "mode": "data", "size": 5262, "sha256": "…" }
+  ]
+}
+```
+
+- `mode: "exe"` → Loader เทียบ SHA-256 ในเครื่องกับ manifest ไม่ตรงเมื่อไหร่ = ดาวน์โหลดตัวใหม่มาแทนทันที
+- `mode: "data"` → ดาวน์โหลดเฉพาะเมื่อยังไม่มีไฟล์ (ไม่แตะไฟล์ของผู้ใช้)
+- ไฟล์ทุกไฟล์ถูกตรวจ SHA-256 กับ manifest ก่อนบันทึก และ URL ไฟล์สร้างจาก `base_url` + ชื่อไฟล์ (percent-encode ชื่อภาษาไทยอัตโนมัติ)
+
+### ขั้นตอนออกอัปเดตให้ผู้ใช้ (ผู้พัฒนา)
+
+1. แก้ `APP_VERSION` ใน `updater.py` เป็นเวอร์ชันใหม่ (เช่น `"1.2"`) แล้ว build `LotusBot.exe` (Nuitka) — ใส่ `--file-version`/`--product-version` ตามเวอร์ชัน
+2. อัปโหลด `LotusBot.exe` ใหม่ + `manifest.json` (อัปเดต `sha256`/`size`/`version`) ขึ้นโฟลเดอร์ `payload/` ของ repo
+3. สร้าง GitHub Release ใหม่ (tag ตัวเลขนำหน้า เช่น `v1.2` — โปรแกรมเทียบเวอร์ชันจาก tag) แนบ **`LotusLoader.exe`** (ถ้ามีการแก้ Loader)
+4. ผู้ใช้: เปิด Loader → Loader เห็น SHA-256 ไม่ตรง → ดาวน์โหลด `LotusBot.exe` ใหม่แทนให้ทันที; หรือระหว่างใช้งานแอปจะขึ้นแถบสีเหลือง **"มีโปรแกรมเวอร์ชันใหม่ v1.2 พร้อมอัปเดต"** กด **"อัปเดตเลย"** → ดาวน์โหลด (จาก `payload/manifest.json`), ตรวจ SHA-256, สลับไฟล์ (`LotusBot.exe.old` ถูกลบตอนเปิดครั้งถัดไป) และเปิดเวอร์ชันใหม่ให้เอง
+5. ถ้าแก้ตัว Loader: เปลี่ยน `KA_APP_VERSION` ใน `loader\\config.h`, build, อัปเดต `Application Version` + `Auto-Update Download Link` ใน KeyAuth Dashboard, อัปโหลด `LotusLoader.exe` ขึ้น Release ใหม่
 
 ---
 
-## วิธีใช้ (แพ็กเกจพกพา)
+## วิธีใช้ (สำหรับเครื่องอื่น)
 
-วางไฟล์เหล่านี้ไว้ในโฟลเดอร์เดียวกัน:
+1. ดาวน์โหลด **`LotusLoader.exe`** จากหน้า Releases (ไฟล์เดียว) วางไว้ที่ไหนก็ได้ แล้วดับเบิลคลิก
+2. กรอก **คีย์ลิขสิทธิ์** แล้วกด "เข้าสู่ระบบด้วยคีย์ลิขสิทธิ์"
+3. Loader ตรวจสิทธิ์ → ขึ้น **"กำลังดาวน์โหลดโปรแกรม (Downloading)..."** + แถบความคืบหน้า → ดาวน์โหลด `LotusBot.exe` และไฟล์ข้อมูลจาก `payload/` → สร้าง **`Desktop\LotusBotTH`** แล้ววางไฟล์ทั้งหมด (ตรวจ SHA-256 ทุกไฟล์)
+4. ดาวน์โหลดเสร็จ โปรแกรม LotusBot จะเปิดขึ้นมาเอง แล้ว Loader ปิดตัวเองทันที
+5. ไฟล์ข้อมูลทั้งหมด (`ข้อมูล.xlsx`, `address.ini`, `gui_prefs.json` ฯลฯ) อยู่ข้าง `LotusBot.exe` ใน `Desktop\LotusBotTH` เสมอ — คัดลอกโฟลเดอร์ไปเครื่องอื่นได้ทั้งโฟลเดอร์
 
 ```
-LotusBot\\
-├── LotusLoader.exe
+Desktop\LotusBotTH\
 ├── LotusBot.exe
-├── ข้อมูล.xlsx               (หรือ ข้อมูลรับที่ร้าน.xlsx)
-├── address.ini
+├── ข้อมูล.xlsx               (หัวคอลัมน์ A–J เตรียมไว้แล้ว ยังไม่มีข้อมูล)
+├── ข้อมูลรับที่ร้าน.xlsx      (โหมด "รับที่ร้าน" — หัวคอลัมน์พร้อม)
+├── checkinfo.xlsx            (หน้าต่าง "ตัวตรวจคูปอง")
+├── address.ini               (ค่าตั้งที่อยู่ — แก้เป็นที่อยู่ของผู้ใช้)
+├── อ่านก่อนใช้.txt
 └── gui_prefs.json            (จะถูกสร้างอัตโนมัติ)
 ```
 
-1. เปิด `LotusLoader.exe`
-2. กรอก **คีย์ลิขสิทธิ์** แล้วกด "เข้าสู่ระบบด้วยคีย์ลิขสิทธิ์" (หรือใช้ชื่อผู้ใช้/รหัสผ่าน หรือสมัครสมาชิกด้วยคีย์)
-3. Loader ตรวจสิทธิ์ → ตรวจ/ดาวน์โหลด `LotusBot.exe` → เปิดโปรแกรมหลักแล้วย่อตัวลง
-4. ใช้งานใน GUI ของ LotusBot ตามปกติ
-5. เมื่อปิด LotusBot หน้าต่าง Loader จะปิดตาม; ถ้าปิด Loader ระหว่างทำงานจะถามยืนยันก่อนปิดทั้งสองโปรแกรม
+> ไฟล์ใน `payload/` เป็นไฟล์ตัวอย่างที่สร้างใหม่ (ไม่มีข้อมูลผู้ใช้จริง) — ต้องมีอินเทอร์เน็ตตอนเปิด Loader และครั้งแรกที่รันจะดาวน์โหลด Chromium ของ Playwright (~200 MB) ให้อัตโนมัติ
 
 ---
 
@@ -337,6 +390,9 @@ LotusBot\\
 - KeyAuth แพลน Tester: ฟีเจอร์ Files / Variables / Webhooks / Rules เป็น Premium — ใช้ GitHub Releases หรือไฟล์ข้าง Loader แทน
 - `LotusBot.exe` ต้องมี Chromium ของ Playwright (ติดตั้งอัตโนมัติครั้งแรก ~200 MB)
 - Loader เป็น x64 เท่านั้น และ build ด้วย MSVC (ต้องมี VS2022 Build Tools)
+- แถบแจ้งเตือนอัปเดตในแอปต้องต่ออินเทอร์เน็ต (GitHub API) — ถ้าออฟไลน์หรือ GitHub ล่ม โปรแกรมจะทำงานต่อตามปกติโดยไม่แจ้งเตือน
+- Release tag ต้องเป็นตัวเลขนำหน้า (เช่น `v1.2`) เพื่อให้เทียบเวอร์ชันได้; Loader ปิดตัวเองหลังเปิดโปรแกรมหลักแล้ว จึงไม่มีการตรวจสิทธิ์ซ้ำระหว่างใช้งาน
+- ยังไม่ได้ทดสอบกับบัญชี Lotuss จริง (ทดสอบเฉพาะออฟไลน์/แบบจำลอง)
 
 ---
 
@@ -344,9 +400,13 @@ LotusBot\\
 
 **LotusBot** is a Thai-language, multi-account ordering bot for Lotuss built with Python (Tkinter + Playwright + openpyxl). It reads rows from an Excel workbook (columns A–J: login phone, product links, recipient name/phone/email, delivery slot, coupon code, store index, order id, delivery method), logs in to each account, fills the cart and address, picks the delivery slot and store, applies the account's coupon and Lotus coins through the site's own UI/API when applicable (never inflating cart quantity to reach a minimum), places the order, and writes the order id back to the workbook.
 
-**LotusLoader.exe** is a Win32 x64 C++ launcher that authenticates the user with KeyAuth 1.3 (license key, username/password, or registration), detects `invalidver` with its own pre-flight request and self-updates from the dashboard's Auto-Update Download Link, runs anti-debug checks, verifies the payload (MZ header, minimum size, optional URL size check and SHA-256), launches `LotusBot.exe` from the same folder (or downloads it from `PAYLOAD_URL`), re-checks the session every 60 seconds, and stops the payload if the license becomes invalid.
+**In-app updates:** on start-up `LotusBot.exe` asks the GitHub Releases API for the latest release; when the tag is newer than the embedded `APP_VERSION` a yellow notice bar appears under the header with an "อัปเดตเลย" (Update now) button. Clicking it downloads the release's `LotusBot.exe`, verifies its SHA-256, swaps the running exe (the old one is renamed to `LotusBot.exe.old` and removed on the next start), launches the new version and closes the old window. Only releases of the fixed repository are ever used.
 
-KeyAuth 1.3 needs only App Name, Owner ID, Version, URL (`https://keyauth.win/api/1.3/`) and path — **the Application Secret is not used by the client** and must never be committed. Because the KeyAuth Tester plan does not include the Files/Variables features, the payload is distributed next to the loader or via GitHub Releases.
+**Server-side payload:** the release page only ships `LotusLoader.exe`. After a successful license login the loader reads `payload/manifest.json` from the repository, shows "กำลังดาวน์โหลดโปรแกรม (Downloading)..." with a percentage progress bar, downloads `LotusBot.exe` and the data files into `Desktop\LotusBotTH` (folder created automatically), verifies every file's SHA-256, launches the program and closes itself. `LotusBot.exe` is replaced whenever its local SHA-256 differs from the manifest; data files are only downloaded when missing, so user data is never overwritten.
+
+**LotusLoader.exe** is a Win32 x64 C++ launcher that authenticates the user with KeyAuth 1.3 using a license key, detects `invalidver` with its own pre-flight request and self-updates from the dashboard's Auto-Update Download Link, runs anti-debug checks, installs the server-side payload as described above and then closes itself while `LotusBot.exe` keeps running.
+
+KeyAuth 1.3 needs only App Name, Owner ID, Version, URL (`https://keyauth.win/api/1.3/`) and path — **the Application Secret is not used by the client** and must never be committed. Because the KeyAuth Tester plan does not include the Files/Variables features, the payload is served from the repository's `payload/` folder and the release page carries only `LotusLoader.exe`. The current release is **v1.1**.
 
 Build: `python -m nuitka --onefile ... app_gui.py` for the main program; `loader\\build_loader.bat` (VS2022 x64) for the loader. See the Thai sections above for the full walkthrough.
 
@@ -358,3 +418,4 @@ Build: `python -m nuitka --onefile ... app_gui.py` for the main program; `loader
 - Repository: <https://github.com/NretCx/lotus-bot>
 - Project board (LotusBot Roadmap): <https://github.com/users/NretCx/projects/1>
 - Releases (ไฟล์ `.exe` ที่ build แล้ว ถ้ามี): <https://github.com/NretCx/lotus-bot/releases>
+
