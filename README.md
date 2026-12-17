@@ -18,8 +18,8 @@
 - [สร้าง LotusLoader.exe](#สร้าง-lotusloaderexe)
 - [ตั้งค่า KeyAuth Dashboard (ทีละขั้นตอน)](#ตั้งค่า-keyauth-dashboard-ทีละขั้นตอน)
 - [การอัปเดตเวอร์ชัน (invalidver)](#การอัปเดตเวอร์ชัน-invalidver)
-- [การปล่อยไฟล์ LotusBot.exe ผ่าน GitHub Releases](#การปล่อยไฟล์-lotusbotexe-ผ่าน-github-releases)
-- [วิธีใช้ (แพ็กเกจพกพา)](#วิธีใช้-แพ็กเกจพกพา)
+- [ฝั่งเซิร์ฟเวอร์: โฟลเดอร์ `payload/` (Loader โหลดจากที่นี่)](#ฝั่งเซิร์ฟเวอร์-โฟลเดอร์-payload-loader-โหลดจากที่นี่)
+- [วิธีใช้ (สำหรับเครื่องอื่น)](#วิธีใช้-สำหรับเครื่องอื่น)
 - [ไฟล์ข้อมูล Excel (คอลัมน์ A–J)](#ไฟล์ข้อมูล-excel-คอลัมน์-aj)
 - [คูปองส่วนลดและคอยน์](#คูปองส่วนลดและคอยน์)
 - [ความปลอดภัย](#ความปลอดภัย)
@@ -400,7 +400,7 @@ Desktop\LotusBotTH\
 
 **LotusBot** is a Thai-language, multi-account ordering bot for Lotuss built with Python (Tkinter + Playwright + openpyxl). It reads rows from an Excel workbook (columns A–J: login phone, product links, recipient name/phone/email, delivery slot, coupon code, store index, order id, delivery method), logs in to each account, fills the cart and address, picks the delivery slot and store, applies the account's coupon and Lotus coins through the site's own UI/API when applicable (never inflating cart quantity to reach a minimum), places the order, and writes the order id back to the workbook.
 
-**In-app updates:** on start-up `LotusBot.exe` asks the GitHub Releases API for the latest release; when the tag is newer than the embedded `APP_VERSION` a yellow notice bar appears under the header with an "อัปเดตเลย" (Update now) button. Clicking it downloads the release's `LotusBot.exe`, verifies its SHA-256, swaps the running exe (the old one is renamed to `LotusBot.exe.old` and removed on the next start), launches the new version and closes the old window. Only releases of the fixed repository are ever used.
+**In-app updates:** on start-up `LotusBot.exe` asks the GitHub Releases API for the latest release; when the tag is newer than the embedded `APP_VERSION` a yellow notice bar appears under the header with an "อัปเดตเลย" (Update now) button. Clicking it downloads `LotusBot.exe` (the release asset if present, otherwise the one listed in `payload/manifest.json`), verifies its SHA-256, swaps the running exe (the old one is renamed to `LotusBot.exe.old` and removed on the next start), launches the new version and closes the old window. Only releases of the fixed repository are ever used.
 
 **Server-side payload:** the release page only ships `LotusLoader.exe`. After a successful license login the loader reads `payload/manifest.json` from the repository, shows "กำลังดาวน์โหลดโปรแกรม (Downloading)..." with a percentage progress bar, downloads `LotusBot.exe` and the data files into `Desktop\LotusBotTH` (folder created automatically), verifies every file's SHA-256, launches the program and closes itself. `LotusBot.exe` is replaced whenever its local SHA-256 differs from the manifest; data files are only downloaded when missing, so user data is never overwritten.
 
