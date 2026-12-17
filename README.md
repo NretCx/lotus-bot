@@ -72,6 +72,7 @@
 
 - GUI ภาษาไทย (Tkinter) ออกแบบให้อ่านง่ายสำหรับผู้สูงอายุ: ปุ่มใหญ่ ข้อความไทยชัดเจน
 - อ่านรายการบัญชี/สินค้า/ที่อยู่จากไฟล์ Excel `ข้อมูล.xlsx` (หลายแถว = หลายบัญชี/หลายคำสั่งซื้อ)
+- **แท็บ “ตัวอย่างรายการในไฟล์ (ค้นหา/แก้ไข)” แสดงแถวว่างให้กรอกได้ตลอด แม้ไฟล์ `ข้อมูล.xlsx` ยังไม่มีข้อมูล:** ตารางจะแสดงแถวว่าง (เริ่มแถว 2 ขึ้นไป อย่างน้อย 12 แถว) ต่อท้ายบัญชีจริงเสมอ — คลิกแถวว่างแล้วพิมพ์ในช่องด้านล่าง หรือคลิกขวาที่หัวคอลัมน์ (A–J) เพื่อใส่ทั้งคอลัมน์ (เช่น วางหลายเบอร์ในคอลัมน์ A, ใส่สินค้าเดียวกันทั้งคอลัมน์ B) แล้วบันทึกได้เลย ไม่ต้องเปิด Excel (ไฟล์ที่แก้จะสำรองไว้ใน `backup_excel\` ก่อนทุกครั้ง; แถวใหม่ต้องมีเบอร์ในคอลัมน์ A)
 - ประมวลผลหลายบัญชีพร้อมกันได้ (จำนวน thread ปรับได้ใน GUI)
 - เลือกสาขาจาก `ลำดับที่` (คอลัมน์ H) และรอบการส่ง (คอลัมน์ F: 0/ว่าง = รอบว่างแรก, 1–4 = รอบที่กำหนด)
 - วิธีรับสินค้า (คอลัมน์ J): `1` = ส่งทันที, `2` = ส่งวันถัดไป, อื่น ๆ/ว่าง = ส่งวันถัดไป, `3` = แพ็กเกจเก่า
@@ -192,7 +193,7 @@ python -m nuitka --onefile --msvc=latest --low-memory `
   --nofollow-import-to=pytest --nofollow-import-to=numpy `
   --nofollow-import-to=matplotlib --nofollow-import-to=PIL.ImageTk `
   --company-name=LotusBot --product-name=LotusBot `
-  --file-version=1.3.0.0 --product-version=1.3.0.0 `
+  --file-version=1.4.0.0 --product-version=1.4.0.0 `
   --file-description=LotusBot app_gui.py
 ```
 
@@ -225,7 +226,7 @@ loader\\bin\\LotusLoader.exe
 ```cpp
 #define KA_APP_NAME      "ชื่อแอปใน KeyAuth"
 #define KA_OWNER_ID      "Owner ID ของแอป"
-#define KA_APP_VERSION   "1.3"                         // ต้องตรงกับ Application Version ใน Dashboard
+#define KA_APP_VERSION   "1.4"                         // ต้องตรงกับ Application Version ใน Dashboard
 #define KA_API_URL       "https://keyauth.win/api/1.3/"
 #define KA_PATH          ""
 
@@ -266,7 +267,7 @@ Get-Content selftest_loader.txt     # ต้องลงท้ายด้วย
 2. **Manage Apps → สร้างแอป** ตั้งชื่อแอป, จด **Owner ID** (Account Owner ID) และ **Application Name**
    - Application Secret **ไม่ต้องใช้** กับ KeyAuth 1.3 (SDK 1.3 ใช้แค่ App Name, Owner ID, Version, URL, Path) — อย่าใส่ Secret ลงในไคลเอนต์หรือ repo
 3. **Settings → App Config**
-   - `Application Version` ใส่ `1.3` (ต้องตรงกับ `KA_APP_VERSION` ใน `loader\\config.h` ทุกครั้งที่ออกเวอร์ชันใหม่)
+   - `Application Version` ใส่ `1.4` (ต้องตรงกับ `KA_APP_VERSION` ใน `loader\\config.h` ทุกครั้งที่ออกเวอร์ชันใหม่)
    - `Auto-Update Download Link` ใส่ลิงก์ตรงไปยัง `LotusLoader.exe` เวอร์ชันใหม่ (เช่น GitHub Releases asset) — ใช้เมื่อ Dashboard แจ้ง `invalidver`
 4. **Licenses → สร้างคีย์** (เช่น Expiry 30 วัน, จำนวน 1) แล้วคัดลอกคีย์เก็บไว้ให้ผู้ใช้ (อย่าแชร์คีย์ต่อสาธารณะ)
 5. (ทางเลือก) **Sessions** ดูเซสชันที่ล็อกอินอยู่
@@ -278,7 +279,7 @@ Get-Content selftest_loader.txt     # ต้องลงท้ายด้วย
 
 ## การอัปเดตเวอร์ชัน (invalidver)
 
-1. เปลี่ยน `KA_APP_VERSION` ใน `loader\\config.h` เป็นเวอร์ชันใหม่ (เช่น `1.3`) แล้ว build `LotusLoader.exe`
+1. เปลี่ยน `KA_APP_VERSION` ใน `loader\\config.h` เป็นเวอร์ชันใหม่ (เช่น `1.4`) แล้ว build `LotusLoader.exe`
 2. อัปโหลด `LotusLoader.exe` ตัวใหม่ขึ้น Releases แล้วนำลิงก์ตรง (เช่น `https://github.com/<owner>/<repo>/releases/latest/download/LotusLoader.exe`) ไปใส่ `Settings → App Config → Auto-Update Download Link`
 3. เปลี่ยน `Application Version` ใน Dashboard เป็นเวอร์ชันเดียวกัน
 4. เมื่อผู้ใช้เปิด Loader เก่า: Loader จะเช็กเวอร์ชันกับ API เองก่อน (`type=init`) เห็น `invalidver` → ดาวน์โหลดตัวใหม่ → เปลี่ยนชื่อไฟล์เดิมเป็น `.old` → วางไฟล์ใหม่ → เปิดตัวใหม่แล้วปิดตัวเก่า (ตัวใหม่จะลบ `.old` ให้เอง)
@@ -305,7 +306,7 @@ payload/
 
 ```json
 {
-  "version": "1.3",
+  "version": "1.4",
   "base_url": "https://raw.githubusercontent.com/NretCx/lotus-bot/main/payload/",
   "files": [
     { "name": "LotusBot.exe", "mode": "exe", "size": 69810688, "sha256": "…" },
@@ -320,10 +321,10 @@ payload/
 
 ### ขั้นตอนออกอัปเดตให้ผู้ใช้ (ผู้พัฒนา)
 
-1. แก้ `APP_VERSION` ใน `updater.py` เป็นเวอร์ชันใหม่ (เช่น `"1.3"`) แล้ว build `LotusBot.exe` (Nuitka) — ใส่ `--file-version`/`--product-version` ตามเวอร์ชัน
+1. แก้ `APP_VERSION` ใน `updater.py` เป็นเวอร์ชันใหม่ (เช่น `"1.4"`) แล้ว build `LotusBot.exe` (Nuitka) — ใส่ `--file-version`/`--product-version` ตามเวอร์ชัน
 2. อัปโหลด `LotusBot.exe` ใหม่ + `manifest.json` (อัปเดต `sha256`/`size`/`version`) ขึ้นโฟลเดอร์ `payload/` ของ repo
-3. สร้าง GitHub Release ใหม่ (tag ตัวเลขนำหน้า เช่น `v1.3` — โปรแกรมเทียบเวอร์ชันจาก tag) แนบ **`LotusLoader.exe`** (ถ้ามีการแก้ Loader)
-4. ผู้ใช้: เปิด Loader → Loader เห็น SHA-256 ไม่ตรง → ดาวน์โหลด `LotusBot.exe` ใหม่แทนให้ทันที; หรือระหว่างใช้งานแอปจะขึ้นแถบสีเหลือง **"มีโปรแกรมเวอร์ชันใหม่ v1.3 พร้อมอัปเดต"** กด **"อัปเดตเลย"** → ดาวน์โหลด (จาก `payload/manifest.json`), ตรวจ SHA-256, สลับไฟล์ (`LotusBot.exe.old` ถูกลบตอนเปิดครั้งถัดไป) และเปิดเวอร์ชันใหม่ให้เอง
+3. สร้าง GitHub Release ใหม่ (tag ตัวเลขนำหน้า เช่น `v1.4` — โปรแกรมเทียบเวอร์ชันจาก tag) แนบ **`LotusLoader.exe`** (ถ้ามีการแก้ Loader)
+4. ผู้ใช้: เปิด Loader → Loader เห็น SHA-256 ไม่ตรง → ดาวน์โหลด `LotusBot.exe` ใหม่แทนให้ทันที; หรือระหว่างใช้งานแอปจะขึ้นแถบสีเหลือง **"มีโปรแกรมเวอร์ชันใหม่ v1.4 พร้อมอัปเดต"** กด **"อัปเดตเลย"** → ดาวน์โหลด (จาก `payload/manifest.json`), ตรวจ SHA-256, สลับไฟล์ (`LotusBot.exe.old` ถูกลบตอนเปิดครั้งถัดไป) และเปิดเวอร์ชันใหม่ให้เอง
 5. ถ้าแก้ตัว Loader: เปลี่ยน `KA_APP_VERSION` ใน `loader\\config.h`, build, อัปเดต `Application Version` + `Auto-Update Download Link` ใน KeyAuth Dashboard, อัปโหลด `LotusLoader.exe` ขึ้น Release ใหม่
 
 ---
@@ -395,7 +396,7 @@ Desktop\LotusBotTH\
 - `LotusBot.exe` ต้องมี Chromium ของ Playwright (ติดตั้งอัตโนมัติครั้งแรก ~200 MB)
 - Loader เป็น x64 เท่านั้น และ build ด้วย MSVC (ต้องมี VS2022 Build Tools)
 - แถบแจ้งเตือนอัปเดตในแอปต้องต่ออินเทอร์เน็ต (GitHub API) — ถ้าออฟไลน์หรือ GitHub ล่ม โปรแกรมจะทำงานต่อตามปกติโดยไม่แจ้งเตือน
-- Release tag ต้องเป็นตัวเลขนำหน้า (เช่น `v1.3`) เพื่อให้เทียบเวอร์ชันได้; Loader ปิดตัวเองหลังเปิดโปรแกรมหลักแล้ว จึงไม่มีการตรวจสิทธิ์ซ้ำระหว่างใช้งาน
+- Release tag ต้องเป็นตัวเลขนำหน้า (เช่น `v1.4`) เพื่อให้เทียบเวอร์ชันได้; Loader ปิดตัวเองหลังเปิดโปรแกรมหลักแล้ว จึงไม่มีการตรวจสิทธิ์ซ้ำระหว่างใช้งาน
 - ยังไม่ได้ทดสอบกับบัญชี Lotuss จริง (ทดสอบเฉพาะออฟไลน์/แบบจำลอง)
 
 ---
@@ -410,7 +411,7 @@ Desktop\LotusBotTH\
 
 **LotusLoader.exe** is a Win32 x64 C++ launcher that authenticates the user with KeyAuth 1.3 using a license key, detects `invalidver` with its own pre-flight request and self-updates from the dashboard's Auto-Update Download Link, runs anti-debug checks, installs the server-side payload as described above and then closes itself while `LotusBot.exe` keeps running.
 
-KeyAuth 1.3 needs only App Name, Owner ID, Version, URL (`https://keyauth.win/api/1.3/`) and path — **the Application Secret is not used by the client** and must never be committed. Because the KeyAuth Tester plan does not include the Files/Variables features, the payload is served from the repository's `payload/` folder and the release page carries only `LotusLoader.exe`. The current release is **v1.1**.
+KeyAuth 1.3 needs only App Name, Owner ID, Version, URL (`https://keyauth.win/api/1.3/`) and path — **the Application Secret is not used by the client** and must never be committed. Because the KeyAuth Tester plan does not include the Files/Variables features, the payload is served from the repository's `payload/` folder and the release page carries only `LotusLoader.exe`. The current release is **v1.4**.
 
 Build: `python -m nuitka --onefile ... app_gui.py` for the main program; `loader\\build_loader.bat` (VS2022 x64) for the loader. See the Thai sections above for the full walkthrough.
 

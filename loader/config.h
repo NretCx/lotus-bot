@@ -17,7 +17,7 @@
 #endif
 #ifndef KA_APP_VERSION
 // Must match: KeyAuth Dashboard -> Settings -> App Config -> Application Version
-#define KA_APP_VERSION  "1.3"
+#define KA_APP_VERSION  "1.4"
 #endif
 #ifndef KA_API_URL
 #define KA_API_URL      "https://keyauth.win/api/1.3/"
