@@ -11,20 +11,20 @@
     {
       "name": "ข้อมูล.xlsx",
       "mode": "data",
-      "size": 5261,
-      "sha256": "38da054b30d3f1480fea1321b6153ccd5bb435912d5f9a6dc4be1bcae283d1ef"
+      "size": 5285,
+      "sha256": "5a2b19b0b2fb33a116b1dd0487abec01cad04f9a72c667f18096c68606d455b0"
     },
     {
       "name": "ข้อมูลรับที่ร้าน.xlsx",
       "mode": "data",
       "size": 5281,
-      "sha256": "4c386c0bec79015c6585a5ab855ee5b7ab720354dcf661fcd8b3b3910a5536ba"
+      "sha256": "9d2447f7bd499e5c037bc671ed0909781a1439ab09c0259b597cb683590e26cd"
     },
     {
       "name": "checkinfo.xlsx",
       "mode": "data",
       "size": 4940,
-      "sha256": "d69526f5c42ce2b879130bf5e604bd91e84bdd2a3b9324f02dac1c64414be237"
+      "sha256": "bc6fbf191d78cd20e0d88c960af39ea02d2310cdbc9e111e93c6a1ca6bced704"
     },
     {
       "name": "address.ini",
