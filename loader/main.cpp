@@ -606,22 +606,40 @@ bool login_with(int mode, const std::wstring& license_key, const std::wstring& u
 using StatusFn = void (*)(const wchar_t*);
 using ProgressFn = void (*)(int percent);
 
-std::wstring desktop_install_dir() {
-    // Test override: LOTUS_INSTALL_DIR points at the final install folder.
-    std::wstring env = env_string(L"LOTUS_INSTALL_DIR");
-    if (!env.empty()) return env;
+std::wstring strip_trailing_slashes(std::wstring p) {
+    while (p.size() > 3 && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
+    return p;
+}
+
+// The Desktop of the *current Windows user*, wherever Windows says it is:
+// works with OneDrive-redirected Desktops, Thai/Unicode user names and any
+// folder the loader itself happens to be started from.
+std::wstring default_desktop_dir() {
+    // 1) Known folder: respects folder redirection (OneDrive, GPO, localized names).
     PWSTR p = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &p)) && p) {
         std::wstring d = p;
         CoTaskMemFree(p);
-        if (!d.empty()) {
-            if (d.back() != L'\\') d += L'\\';
-            return d + L"LotusBotTH";
-        }
+        if (!d.empty()) return strip_trailing_slashes(d);
     }
+    // 2) %USERPROFILE%\Desktop
     std::wstring up = env_string(L"USERPROFILE");
-    if (up.empty()) up = exe_dir();
-    return up + L"\\Desktop\\LotusBotTH";
+    if (!up.empty()) return strip_trailing_slashes(up) + L"\\Desktop";
+    // 3) %HOMEDRIVE%%HOMEPATH%\Desktop
+    std::wstring hd = env_string(L"HOMEDRIVE");
+    std::wstring hp = env_string(L"HOMEPATH");
+    if (!hd.empty() || !hp.empty()) return strip_trailing_slashes(hd + hp) + L"\\Desktop";
+    // 4) last resort: next to the loader
+    return exe_dir() + L"\\Desktop";
+}
+
+std::wstring desktop_install_dir() {
+    // Test override: LOTUS_INSTALL_DIR points at the final install folder.
+    std::wstring env = env_string(L"LOTUS_INSTALL_DIR");
+    if (!env.empty()) return strip_trailing_slashes(env);
+    // The program folder is always created on the user's Desktop, no matter
+    // where the loader exe sits (Downloads, Desktop, USB drive...).
+    return default_desktop_dir() + L"\\LotusBotTH";
 }
 
 std::wstring manifest_url() {
@@ -649,7 +667,22 @@ bool ensure_dir(const std::wstring& dir) {
     DWORD a = GetFileAttributesW(dir.c_str());
     if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) return true;
     int rc = SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
-    return rc == ERROR_SUCCESS || rc == ERROR_ALREADY_EXISTS || rc == ERROR_FILE_EXISTS;
+    if (rc == ERROR_SUCCESS || rc == ERROR_ALREADY_EXISTS || rc == ERROR_FILE_EXISTS) return true;
+    // Fallback: create each missing component with plain CreateDirectoryW
+    // (also creates the Desktop folder itself if it does not exist yet).
+    std::wstring cur;
+    for (size_t i = 0; i < dir.size(); ++i) {
+        wchar_t c = dir[i];
+        cur.push_back(c);
+        if (c == L'\\' || c == L'/' || i + 1 == dir.size()) {
+            if (cur.size() > 3 || (cur.size() == 3 && cur[1] == L':')) {
+                if (cur.size() >= 3 && cur[1] == L':' && cur[2] == L'\\' && cur.size() == 3) continue;
+                CreateDirectoryW(strip_trailing_slashes(cur).c_str(), nullptr);
+            }
+        }
+    }
+    a = GetFileAttributesW(dir.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 struct PayloadFile {
@@ -1202,6 +1235,7 @@ int run_selftest(const std::wstring& out_path) {
     add(L"LotusBot Loader selftest");
     add(L"version: " + widen_utf8(skCrypt(KA_APP_VERSION).decrypt()));
     add(L"exe: " + exe_path());
+    add(L"desktop dir (auto): " + default_desktop_dir());
     add(L"install dir: " + desktop_install_dir());
     add(L"manifest url: " + manifest_url());
 
