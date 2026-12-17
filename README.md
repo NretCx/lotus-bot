@@ -93,6 +93,7 @@
   - ไฟล์ข้อมูล (`ข้อมูล.xlsx`, `ข้อมูลรับที่ร้าน.xlsx`, `checkinfo.xlsx`, `address.ini`, `อ่านก่อนใช้.txt`): ดาวน์โหลดเฉพาะเมื่อยังไม่มีไฟล์ — **ไม่เขียนทับไฟล์ของผู้ใช้เด็ดขาด**
   - ทุกไฟล์ตรวจ SHA-256 กับ manifest ก่อนบันทึก และตรวจไฟล์โปรแกรมว่าเป็น PE (`MZ`) + ขนาดขั้นต่ำ
 - **บันทึกสิทธิ์ให้โปรแกรมหลัก (`license\`):** หลังล็อกอินสำเร็จ Loader สร้างโฟลเดอร์ `license\` ข้าง `LotusBot.exe` ประกอบด้วย `license.dat` (คีย์ลิขสิทธิ์แบบ XOR ไม่ใช่ข้อความตรง) และ `machine.txt` (บันทึก HWID = SID ผู้ใช้ Windows, วันที่เปิดใช้, เวลาตรวจล่าสุด) — จำว่าเครื่องนี้เคยใส่สิทธิ์แล้ว เปิด `LotusBot.exe` ตรง ๆ ได้เลย และทุกครั้งที่เปิด `LotusBot.exe` จะนำคีย์ไปตรวจกับ KeyAuth ซ้ำพร้อม HWID ปัจจุบัน
+- **Loader จำคีย์ + โฟลเดอร์จำรายผู้ใช้ Windows:** หลังล็อกอินผ่านครั้งแรก Loader บันทึกคีย์ไว้ที่ `Desktop\LotusBotTH\license\` และที่ `%APPDATA%\LotusBot\` (`license.dat` + `machine.txt`) แล้วครั้งต่อไปจะเติมคีย์ให้เองและล็อกอินอัตโนมัติ (ถ้า `machine.txt` เป็น HWID ของเครื่องอื่นจะไม่เติม); `LotusBot.exe` อ่าน/เขียนสองที่เดียวกัน (`license_guard.py` → `store_dir()`)
 - **เปิด `LotusBot.exe` สำเร็จแล้ว Loader จะปิดตัวเองทันที** (ไม่ย่อค้างไว้) — โปรแกรมหลักทำงานต่อได้เอง
 - Single instance (เปิดได้ทีละตัว), watchdog
 - ข้อความสำคัญในไบนารีถูกเข้ารหัสตอนคอมไพล์ (`skCrypt` / `enable_secure_strings()`)
@@ -191,7 +192,7 @@ python -m nuitka --onefile --msvc=latest --low-memory `
   --nofollow-import-to=pytest --nofollow-import-to=numpy `
   --nofollow-import-to=matplotlib --nofollow-import-to=PIL.ImageTk `
   --company-name=LotusBot --product-name=LotusBot `
-  --file-version=1.2.0.0 --product-version=1.2.0.0 `
+  --file-version=1.3.0.0 --product-version=1.3.0.0 `
   --file-description=LotusBot app_gui.py
 ```
 
@@ -224,7 +225,7 @@ loader\\bin\\LotusLoader.exe
 ```cpp
 #define KA_APP_NAME      "ชื่อแอปใน KeyAuth"
 #define KA_OWNER_ID      "Owner ID ของแอป"
-#define KA_APP_VERSION   "1.2"                         // ต้องตรงกับ Application Version ใน Dashboard
+#define KA_APP_VERSION   "1.3"                         // ต้องตรงกับ Application Version ใน Dashboard
 #define KA_API_URL       "https://keyauth.win/api/1.3/"
 #define KA_PATH          ""
 
@@ -265,7 +266,7 @@ Get-Content selftest_loader.txt     # ต้องลงท้ายด้วย
 2. **Manage Apps → สร้างแอป** ตั้งชื่อแอป, จด **Owner ID** (Account Owner ID) และ **Application Name**
    - Application Secret **ไม่ต้องใช้** กับ KeyAuth 1.3 (SDK 1.3 ใช้แค่ App Name, Owner ID, Version, URL, Path) — อย่าใส่ Secret ลงในไคลเอนต์หรือ repo
 3. **Settings → App Config**
-   - `Application Version` ใส่ `1.2` (ต้องตรงกับ `KA_APP_VERSION` ใน `loader\\config.h` ทุกครั้งที่ออกเวอร์ชันใหม่)
+   - `Application Version` ใส่ `1.3` (ต้องตรงกับ `KA_APP_VERSION` ใน `loader\\config.h` ทุกครั้งที่ออกเวอร์ชันใหม่)
    - `Auto-Update Download Link` ใส่ลิงก์ตรงไปยัง `LotusLoader.exe` เวอร์ชันใหม่ (เช่น GitHub Releases asset) — ใช้เมื่อ Dashboard แจ้ง `invalidver`
 4. **Licenses → สร้างคีย์** (เช่น Expiry 30 วัน, จำนวน 1) แล้วคัดลอกคีย์เก็บไว้ให้ผู้ใช้ (อย่าแชร์คีย์ต่อสาธารณะ)
 5. (ทางเลือก) **Sessions** ดูเซสชันที่ล็อกอินอยู่
@@ -277,7 +278,7 @@ Get-Content selftest_loader.txt     # ต้องลงท้ายด้วย
 
 ## การอัปเดตเวอร์ชัน (invalidver)
 
-1. เปลี่ยน `KA_APP_VERSION` ใน `loader\\config.h` เป็นเวอร์ชันใหม่ (เช่น `1.2`) แล้ว build `LotusLoader.exe`
+1. เปลี่ยน `KA_APP_VERSION` ใน `loader\\config.h` เป็นเวอร์ชันใหม่ (เช่น `1.3`) แล้ว build `LotusLoader.exe`
 2. อัปโหลด `LotusLoader.exe` ตัวใหม่ขึ้น Releases แล้วนำลิงก์ตรง (เช่น `https://github.com/<owner>/<repo>/releases/latest/download/LotusLoader.exe`) ไปใส่ `Settings → App Config → Auto-Update Download Link`
 3. เปลี่ยน `Application Version` ใน Dashboard เป็นเวอร์ชันเดียวกัน
 4. เมื่อผู้ใช้เปิด Loader เก่า: Loader จะเช็กเวอร์ชันกับ API เองก่อน (`type=init`) เห็น `invalidver` → ดาวน์โหลดตัวใหม่ → เปลี่ยนชื่อไฟล์เดิมเป็น `.old` → วางไฟล์ใหม่ → เปิดตัวใหม่แล้วปิดตัวเก่า (ตัวใหม่จะลบ `.old` ให้เอง)
@@ -304,7 +305,7 @@ payload/
 
 ```json
 {
-  "version": "1.2",
+  "version": "1.3",
   "base_url": "https://raw.githubusercontent.com/NretCx/lotus-bot/main/payload/",
   "files": [
     { "name": "LotusBot.exe", "mode": "exe", "size": 69810688, "sha256": "…" },
@@ -319,10 +320,10 @@ payload/
 
 ### ขั้นตอนออกอัปเดตให้ผู้ใช้ (ผู้พัฒนา)
 
-1. แก้ `APP_VERSION` ใน `updater.py` เป็นเวอร์ชันใหม่ (เช่น `"1.2"`) แล้ว build `LotusBot.exe` (Nuitka) — ใส่ `--file-version`/`--product-version` ตามเวอร์ชัน
+1. แก้ `APP_VERSION` ใน `updater.py` เป็นเวอร์ชันใหม่ (เช่น `"1.3"`) แล้ว build `LotusBot.exe` (Nuitka) — ใส่ `--file-version`/`--product-version` ตามเวอร์ชัน
 2. อัปโหลด `LotusBot.exe` ใหม่ + `manifest.json` (อัปเดต `sha256`/`size`/`version`) ขึ้นโฟลเดอร์ `payload/` ของ repo
-3. สร้าง GitHub Release ใหม่ (tag ตัวเลขนำหน้า เช่น `v1.2` — โปรแกรมเทียบเวอร์ชันจาก tag) แนบ **`LotusLoader.exe`** (ถ้ามีการแก้ Loader)
-4. ผู้ใช้: เปิด Loader → Loader เห็น SHA-256 ไม่ตรง → ดาวน์โหลด `LotusBot.exe` ใหม่แทนให้ทันที; หรือระหว่างใช้งานแอปจะขึ้นแถบสีเหลือง **"มีโปรแกรมเวอร์ชันใหม่ v1.2 พร้อมอัปเดต"** กด **"อัปเดตเลย"** → ดาวน์โหลด (จาก `payload/manifest.json`), ตรวจ SHA-256, สลับไฟล์ (`LotusBot.exe.old` ถูกลบตอนเปิดครั้งถัดไป) และเปิดเวอร์ชันใหม่ให้เอง
+3. สร้าง GitHub Release ใหม่ (tag ตัวเลขนำหน้า เช่น `v1.3` — โปรแกรมเทียบเวอร์ชันจาก tag) แนบ **`LotusLoader.exe`** (ถ้ามีการแก้ Loader)
+4. ผู้ใช้: เปิด Loader → Loader เห็น SHA-256 ไม่ตรง → ดาวน์โหลด `LotusBot.exe` ใหม่แทนให้ทันที; หรือระหว่างใช้งานแอปจะขึ้นแถบสีเหลือง **"มีโปรแกรมเวอร์ชันใหม่ v1.3 พร้อมอัปเดต"** กด **"อัปเดตเลย"** → ดาวน์โหลด (จาก `payload/manifest.json`), ตรวจ SHA-256, สลับไฟล์ (`LotusBot.exe.old` ถูกลบตอนเปิดครั้งถัดไป) และเปิดเวอร์ชันใหม่ให้เอง
 5. ถ้าแก้ตัว Loader: เปลี่ยน `KA_APP_VERSION` ใน `loader\\config.h`, build, อัปเดต `Application Version` + `Auto-Update Download Link` ใน KeyAuth Dashboard, อัปโหลด `LotusLoader.exe` ขึ้น Release ใหม่
 
 ---
@@ -394,7 +395,7 @@ Desktop\LotusBotTH\
 - `LotusBot.exe` ต้องมี Chromium ของ Playwright (ติดตั้งอัตโนมัติครั้งแรก ~200 MB)
 - Loader เป็น x64 เท่านั้น และ build ด้วย MSVC (ต้องมี VS2022 Build Tools)
 - แถบแจ้งเตือนอัปเดตในแอปต้องต่ออินเทอร์เน็ต (GitHub API) — ถ้าออฟไลน์หรือ GitHub ล่ม โปรแกรมจะทำงานต่อตามปกติโดยไม่แจ้งเตือน
-- Release tag ต้องเป็นตัวเลขนำหน้า (เช่น `v1.2`) เพื่อให้เทียบเวอร์ชันได้; Loader ปิดตัวเองหลังเปิดโปรแกรมหลักแล้ว จึงไม่มีการตรวจสิทธิ์ซ้ำระหว่างใช้งาน
+- Release tag ต้องเป็นตัวเลขนำหน้า (เช่น `v1.3`) เพื่อให้เทียบเวอร์ชันได้; Loader ปิดตัวเองหลังเปิดโปรแกรมหลักแล้ว จึงไม่มีการตรวจสิทธิ์ซ้ำระหว่างใช้งาน
 - ยังไม่ได้ทดสอบกับบัญชี Lotuss จริง (ทดสอบเฉพาะออฟไลน์/แบบจำลอง)
 
 ---

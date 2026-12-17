@@ -707,18 +707,109 @@ std::string local_time_text() {
     return std::string(buf);
 }
 
-// Writes <dir>\license\license.dat (the key) and <dir>\license\machine.txt
-// (hwid = SID, activated, last_check) so the bot remembers this machine was
-// activated. LotusBot re-checks the key + HWID with KeyAuth on every start.
-bool save_license_ticket(const std::wstring& dir, const std::wstring& key) {
-    const std::wstring ldir = dir + L"\\license";
+std::string current_hwid() {
+    std::string h = utils::get_hwid();
+    return h == "none" ? "" : h;
+}
+
+// Reads one "key=value" line from <ldir>\machine.txt ("" when absent).
+std::string machine_value(const std::wstring& ldir, const std::string& key) {
+    std::istringstream ss(read_text_file_utf8(ldir + L"\\machine.txt"));
+    std::string line;
+    while (std::getline(ss, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.compare(0, key.size(), key) == 0 && line.size() > key.size() && line[key.size()] == '=') {
+            return line.substr(key.size() + 1);
+        }
+    }
+    return "";
+}
+
+// Writes the memory folder (same layout as license_guard.py):
+//   <ldir>\license.dat   - the licence key (XOR ticket)
+//   <ldir>\machine.txt   - hwid=SID, activated=<first time>, last_check=<now>
+bool write_memory_dir(const std::wstring& ldir, const std::wstring& key) {
     if (!ensure_dir(ldir)) return false;
     if (!write_text_file(ldir + L"\\license.dat", ticket_encode(key))) return false;
-    std::string hwid = utils::get_hwid();
-    if (hwid == "none") hwid.clear();
+    const std::string hwid = current_hwid();
     const std::string now = local_time_text();
-    const std::string machine = "hwid=" + hwid + "\nactivated=" + now + "\nlast_check=" + now + "\n";
+    std::string activated = machine_value(ldir, "activated");
+    const std::string old_hwid = machine_value(ldir, "hwid");
+    if (activated.empty() || (!old_hwid.empty() && old_hwid != hwid)) activated = now;
+    const std::string machine = "hwid=" + hwid + "\nactivated=" + activated + "\nlast_check=" + now + "\n";
     return write_text_file(ldir + L"\\machine.txt", machine);
+}
+
+// Two places remember the licence on this Windows user's machine:
+//   1) <Desktop>\LotusBotTH\license\        (memory folder next to LotusBot.exe)
+//   2) %APPDATA%\LotusBot\                  (per-Windows-user store; works even
+//                                            if the Desktop folder is missing)
+std::wstring appdata_store_dir() {
+    std::wstring env = env_string(L"LOTUS_LICENSE_STORE_DIR");  // test override
+    if (!env.empty()) return strip_trailing_slashes(env);
+    PWSTR p = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p)) && p) {
+        std::wstring d = p;
+        CoTaskMemFree(p);
+        if (!d.empty()) return strip_trailing_slashes(d) + L"\\LotusBot";
+    }
+    std::wstring ad = env_string(L"APPDATA");
+    if (!ad.empty()) return strip_trailing_slashes(ad) + L"\\LotusBot";
+    return exe_dir() + L"\\LotusBot";
+}
+
+std::wstring license_store_dir() { return desktop_install_dir() + L"\\license"; }
+
+// Writes the memory folder into both places (Desktop required, %APPDATA% best effort).
+bool save_license_ticket(const std::wstring& dir, const std::wstring& key) {
+    const bool desktop_ok = write_memory_dir(dir + L"\\license", key);
+    write_memory_dir(appdata_store_dir(), key);
+    return desktop_ok;
+}
+
+// Called right after a successful login: the key is remembered immediately,
+// even if the download fails afterwards.
+void remember_license_now(const std::wstring& key) {
+    write_memory_dir(license_store_dir(), key);
+    write_memory_dir(appdata_store_dir(), key);
+}
+
+std::wstring ticket_decode(const std::string& text) {
+    if (text.size() < 4 || text.compare(0, 3, "v1:") != 0) return L"";
+    const std::string hex = text.substr(3);
+    if (hex.size() % 2 != 0) return L"";
+    auto nibble = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    std::string raw;
+    raw.reserve(hex.size() / 2);
+    for (size_t i = 0; i < hex.size(); i += 2) {
+        int hi = nibble(hex[i]), lo = nibble(hex[i + 1]);
+        if (hi < 0 || lo < 0) return L"";
+        unsigned char c = (unsigned char)((hi << 4) | lo) ^ kTicketXor[(i / 2) % sizeof(kTicketXor)];
+        raw.push_back((char)c);
+    }
+    return trim(widen_utf8(raw));
+}
+
+// Reads the remembered key. A folder whose machine.txt belongs to another
+// Windows user / PC is ignored (never auto-filled there).
+std::wstring load_remembered_key_from(const std::wstring& ldir) {
+    std::wstring key = ticket_decode(read_text_file_utf8(ldir + L"\\license.dat"));
+    if (key.empty()) return L"";
+    const std::string stored = machine_value(ldir, "hwid");
+    const std::string hwid = current_hwid();
+    if (!stored.empty() && !hwid.empty() && stored != hwid) return L"";
+    return key;
+}
+
+std::wstring load_remembered_license() {
+    std::wstring key = load_remembered_key_from(appdata_store_dir());
+    if (key.empty()) key = load_remembered_key_from(license_store_dir());
+    return key;
 }
 
 bool ensure_dir(const std::wstring& dir) {
@@ -959,7 +1050,8 @@ bool handle_invalid_version(std::wstring& err) {
 constexpr UINT WM_APP_STATUS = WM_APP + 1;  // lparam = new wchar_t* (owned by UI)
 constexpr UINT WM_APP_ERROR = WM_APP + 2;
 constexpr UINT WM_APP_OK = WM_APP + 3;      // payload started: the loader closes itself
-constexpr UINT WM_APP_PROGRESS = WM_APP + 4; // lparam = percent 0..100 (progress bar)
+constexpr UINT WM_APP_PROGRESS = WM_APP + 4; // lp
+constexpr UINT WM_APP_AUTOLOGIN = WM_APP + 5; // remembered key filled in: log inaram = percent 0..100 (progress bar)
 
 constexpr int IDC_LICENSE = 101;
 constexpr int IDC_BTN_KEY = 102;
@@ -1043,8 +1135,12 @@ void worker_thread(int mode, std::wstring license_key, std::wstring username, st
     }
     SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t));
 
-    post_msg(WM_APP_STATUS, L"เข้าสู่ระบบสำเร็จ กำลังตรวจสอบไฟล์จากเซิร์ฟเวอร์...");
+    // Remember the verified key right away (Desktop\LotusBotTH\license\ +
+    // %APPDATA%\LotusBot\) so the user never has to type it again.
     const std::wstring install_dir = desktop_install_dir();
+    remember_license_now(license_key);
+
+    post_msg(WM_APP_STATUS, L"เข้าสู่ระบบสำเร็จ กำลังตรวจสอบไฟล์จากเซิร์ฟเวอร์...");
     std::wstring payload;
     auto on_status = [](const wchar_t* s) { post_msg(WM_APP_STATUS, s); };
     auto on_progress = [](int pct) { PostMessageW(g_hwnd, WM_APP_PROGRESS, 0, (LPARAM)pct); };
@@ -1157,8 +1253,17 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         SendMessageW(g_progress, PBM_SETMARQUEE, FALSE, 0);
         SendMessageW(g_progress, PBM_SETBARCOLOR, 0, kBlue);
 
-        g_lblHint = label(L"Loader ไม่เก็บข้อมูลของคุณ · ต้องมีอินเทอร์เน็ตเพื่อตรวจสอบสิทธิ์", 28, 282, 484, 18);
+        g_lblHint = label(L"Loader จำคีย์ลิขสิทธิ์ไว้ในเครื่องนี้ · ต้องมีอินเทอร์เน็ตเพื่อตรวจสอบสิทธิ์", 28, 282, 484, 18);
         SendMessageW(g_lblHint, WM_SETFONT, (WPARAM)g_fHint, TRUE);
+
+        // Remembered key (license\ folder / %APPDATA%\LotusBot\license.dat):
+        // fill the box; then log in automatically unless disabled for tests.
+        std::wstring saved = load_remembered_license();
+        if (!saved.empty()) {
+            SetWindowTextW(g_license, saved.c_str());
+            SecureZeroMemory(saved.data(), saved.size() * sizeof(wchar_t));
+            if (env_string(L"LOTUS_NO_AUTOLOGIN") != L"1") PostMessageW(hwnd, WM_APP_AUTOLOGIN, 0, 0);
+        }
 
         SetFocus(g_license);
         return 0;
@@ -1204,6 +1309,13 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             SendMessageW(g_progress, PBM_SETMARQUEE, FALSE, 0);
             SendMessageW(g_progress, PBM_SETRANGE32, 0, 100);
             SendMessageW(g_progress, PBM_SETPOS, (WPARAM)(pct > 100 ? 100 : pct), 0);
+        }
+        return 0;
+    }
+    case WM_APP_AUTOLOGIN: {
+        if (!g_busy) {
+            set_status_ui(L"พบคีย์ที่บันทึกไว้ กำลังเข้าสู่ระบบอัตโนมัติ...");
+            on_click();
         }
         return 0;
     }
