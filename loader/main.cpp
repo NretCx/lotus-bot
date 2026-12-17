@@ -665,8 +665,11 @@ struct PayloadFile {
 bool install_payload(const std::wstring& dir, std::wstring& exe_out, std::wstring& err, StatusFn status, ProgressFn progress) {
     if (status) status(L"กำลังดาวน์โหลดรายการไฟล์จากเซิร์ฟเวอร์...");
     const std::wstring man_url = manifest_url();
+    // cache-buster: the manifest is replaced on the server for every new version
+    const std::wstring man_fetch = man_url + (man_url.find(L'?') == std::wstring::npos ? L"?" : L"&") +
+                                   L"t=" + std::to_wstring(GetTickCount64());
     std::string body;
-    if (!http_get_string(man_url, body, err)) return false;
+    if (!http_get_string(man_fetch, body, err)) return false;
 
     std::vector<PayloadFile> files;
     std::wstring base;
@@ -733,7 +736,9 @@ bool install_payload(const std::wstring& dir, std::wstring& exe_out, std::wstrin
         if (status) status(label.c_str());
         if (progress) progress(0);
 
-        const std::wstring url = base + widen_utf8(url_encode(narrow_utf8(pf.name)));
+        // ?v=<version> busts the raw-CDN cache after a file is replaced on the server.
+        const std::wstring url = base + widen_utf8(url_encode(narrow_utf8(pf.name))) +
+                                 (version.empty() ? L"" : L"?v=" + widen_utf8(url_encode(narrow_utf8(version))));
         const std::wstring tmp = temp_dir() + L"\\lotusdl_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
                                  std::to_wstring((unsigned long long)GetTickCount64() & 0xFFFFF) + L".part";
         if (!download_with_progress(url, tmp, pf.size, [&](int pct) { if (progress) progress(pct); }, err)) {
@@ -781,7 +786,6 @@ bool install_payload(const std::wstring& dir, std::wstring& exe_out, std::wstrin
             return false;
         }
     }
-    (void)version;
     return true;
 }
 
