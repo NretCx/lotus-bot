@@ -316,6 +316,12 @@ bool download_with_progress(const std::wstring& url, const std::wstring& dest, u
                             err = L"ไฟล์ที่ดาวน์โหลดมาว่างเปล่า";
                         } else if (expect_size > 0 && written != expect_size) {
                             err = L"ไฟล์ที่ดาวน์โหลดมาไม่ครบถ้วน";
+                        } else if (!f || file_size(dest) != written) {
+                            // the bytes arrived but the file on disk is not what
+                            // was written: an antivirus / security software is
+                            // usually holding, truncating or deleting it
+                            err = L"บันทึกไฟล์ลงเครื่องไม่ครบ (" + std::to_wstring(file_size(dest)) + L" จาก " +
+                                  std::to_wstring(written) + L" ไบต์ — อาจถูกโปรแกรมป้องกันไวรัสบล็อกไฟล์)";
                         } else {
                             ok = true;
                         }
@@ -845,13 +851,29 @@ struct PayloadFile {
 // - LotusBot.exe : replaced whenever the local SHA-256 differs from the manifest
 // - data files   : downloaded only when missing (never overwrites user data)
 bool install_payload(const std::wstring& dir, std::wstring& exe_out, std::wstring& err, StatusFn status, ProgressFn progress) {
+    // Small plain-text download log (%TEMP%\lotus_loader_dl.txt): URL, sizes
+    // and SHA-256 values only - never the license key. Used to diagnose a
+    // failed download on another PC.
+    std::wstring diag;
+    auto diag_add = [&](const std::wstring& line) {
+        diag += line;
+        diag += L"\r\n";
+        write_text_file(temp_dir() + L"\\lotus_loader_dl.txt", narrow_utf8(diag));
+    };
+    diag_add(L"LotusBot Loader - payload download log");
+    diag_add(L"time: " + widen_utf8(local_time_text()));
     if (status) status(L"กำลังดาวน์โหลดรายการไฟล์จากเซิร์ฟเวอร์...");
     const std::wstring man_url = manifest_url();
     // cache-buster: the manifest is replaced on the server for every new version
     const std::wstring man_fetch = man_url + (man_url.find(L'?') == std::wstring::npos ? L"?" : L"&") +
                                    L"t=" + std::to_wstring(GetTickCount64());
+    diag_add(L"manifest-url: " + man_fetch);
     std::string body;
-    if (!http_get_string(man_fetch, body, err)) return false;
+    if (!http_get_string(man_fetch, body, err)) {
+        diag_add(L"manifest-error: " + err);
+        return false;
+    }
+    diag_add(L"manifest-bytes: " + std::to_wstring(body.size()));
 
     std::vector<PayloadFile> files;
     std::wstring base;
@@ -880,6 +902,7 @@ bool install_payload(const std::wstring& dir, std::wstring& exe_out, std::wstrin
     }
     if (base.empty()) base = dir_of_url(man_url);
     if (base.back() != L'/') base += L'/';
+    diag_add(L"manifest-version: " + version + L" base: " + base);
 
     bool have_exe = false;
     int data_total = 0;
@@ -945,9 +968,12 @@ bool install_payload(const std::wstring& dir, std::wstring& exe_out, std::wstrin
                 query += std::to_wstring(try_no);
             }
             if (!query.empty()) url += L"?" + query;
+            diag_add(L"try " + std::to_wstring(try_no) + L": get " + url + L" (want " + std::to_wstring(pf.size) +
+                     L" bytes, sha " + widen_utf8(pf.sha256.substr(0, 12)) + L")");
             const std::wstring tmp = temp_dir() + L"\\lotusdl_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
                                      std::to_wstring((unsigned long long)GetTickCount64() & 0xFFFFF) + L".part";
             if (!download_with_progress(url, tmp, pf.size, [&](int pct) { if (progress) progress(pct); }, err)) {
+                diag_add(L"  download-error: " + err);
                 err = L"ดาวน์โหลด " + pf.name + L" ไม่สำเร็จ: " + err;
                 return false;
             }
@@ -957,13 +983,18 @@ bool install_payload(const std::wstring& dir, std::wstring& exe_out, std::wstrin
                 std::string want = pf.sha256;
                 std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return (char)tolower(c); });
                 if (got != want) {
+                    unsigned long long got_size = file_size(tmp);
+                    diag_add(L"  sha-mismatch: got " + widen_utf8(got.substr(0, 12)) + L" (" + std::to_wstring(got_size) +
+                             L" bytes) want " + widen_utf8(want.substr(0, 12)) + L" (" + std::to_wstring(pf.size) + L" bytes)");
                     DeleteFileW(tmp.c_str());
                     if (try_no < 2) {
                         if (status) status(L"ไฟล์ที่ดาวน์โหลดมาไม่ตรงกับเซิร์ฟเวอร์ - กำลังดาวน์โหลดใหม่อีกครั้ง...");
                         Sleep(1500);
                         bad = true;
                     } else {
-                        err = L"ไฟล์ " + pf.name + L" ที่ดาวน์โหลดมาไม่ตรงกับเซิร์ฟเวอร์ (SHA-256 ไม่ตรงกัน)";
+                        err = L"ไฟล์ " + pf.name + L" ที่ดาวน์โหลดมาไม่ตรงกับเซิร์ฟเวอร์ (SHA-256 ไม่ตรงกัน — ได้ " +
+                              widen_utf8(got.substr(0, 8)) + L"… ขนาด " + std::to_wstring(got_size) +
+                              L" ต้องได้ " + widen_utf8(want.substr(0, 8)) + L"… ขนาด " + std::to_wstring(pf.size) + L")";
                         return false;
                     }
                 }
