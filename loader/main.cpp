@@ -20,6 +20,7 @@
 
 #include <windows.h>
 #include <windowsx.h>
+#include <tlhelp32.h>
 #include <commctrl.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -1054,6 +1055,61 @@ HANDLE launch_payload(const std::wstring& path, std::wstring& err) {
     return pi.hProcess;
 }
 
+// True when `<exe>` (any process with that file name) currently has a visible
+// top-level window - i.e. the LotusBot GUI actually came up.
+struct WinSearch {
+    const wchar_t* exe;
+    bool found;
+};
+
+BOOL CALLBACK enum_win_for_exe(HWND hwnd, LPARAM lp) {
+    auto* c = reinterpret_cast<WinSearch*>(lp);
+    if (!IsWindowVisible(hwnd)) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (!pid) return TRUE;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return TRUE;
+    wchar_t path[1024];
+    DWORD n = 1024;
+    bool match = false;
+    if (QueryFullProcessImageNameW(h, 0, path, &n)) {
+        const wchar_t* base = wcsrchr(path, L'\\');
+        base = base ? base + 1 : path;
+        match = _wcsicmp(base, c->exe) == 0;
+    }
+    CloseHandle(h);
+    if (match) {
+        c->found = true;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+bool visible_window_for_exe(const wchar_t* exe) {
+    WinSearch c{exe, false};
+    EnumWindows(enum_win_for_exe, reinterpret_cast<LPARAM>(&c));
+    return c.found;
+}
+
+bool process_name_running(const wchar_t* exe) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    bool found = false;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (_wcsicmp(pe.szExeFile, exe) == 0) {
+                found = true;
+                break;
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return found;
+}
+
 // Replace the running loader exe with the freshly downloaded one and restart.
 bool apply_self_update(const std::wstring& new_exe, std::wstring& err) {
     const std::wstring cur = exe_path();
@@ -1225,13 +1281,81 @@ void worker_thread(int mode, std::wstring license_key, std::wstring username, st
 
     post_msg(WM_APP_STATUS, L"ดาวน์โหลดเสร็จแล้ว กำลังเปิดโปรแกรม...");
     HANDLE proc = launch_payload(payload, err);
+    std::wstring launch_diag;
+    auto ldiag = [&](const std::wstring& line) {
+        launch_diag += line;
+        launch_diag += L"\r\n";
+        // append to the same download/diagnostic log (%TEMP%\lotus_loader_dl.txt)
+        std::string text = narrow_utf8(line + L"\r\n");
+        std::ofstream f(temp_dir() + L"\\lotus_loader_dl.txt", std::ios::binary | std::ios::app);
+        if (f) f.write(text.data(), (std::streamsize)text.size());
+    };
+    ldiag(L"launch: exe=" + payload + L" exists=" + std::wstring(file_exists(payload) ? L"yes" : L"no") +
+          L" size=" + std::to_wstring(file_size(payload)) + L" sha=" + widen_utf8(sha256_file_hex(payload).substr(0, 12)));
     if (!proc) {
+        ldiag(L"launch-failed: " + err);
         finish_error(err);
         return;
     }
-    // LotusBot runs independently from here on: the loader closes itself as
-    // soon as the program has been started (WM_APP_OK -> DestroyWindow).
+    DWORD lpid = GetProcessId(proc);
+    ldiag(L"launched pid=" + std::to_wstring(lpid) + L" - waiting for the LotusBot window...");
+    // Keep the loader visible while the program starts: the first start of a
+    // onefile build unpacks ~95 MB and can take 10-40 seconds (longer when the
+    // antivirus scans it). Only close the loader once the window is actually up.
+    post_msg(WM_APP_STATUS, L"กำลังเปิดโปรแกรม (ครั้งแรกอาจใช้เวลาสักครู่)...");
+    bool window_up = false;
+    bool exited = false;
+    DWORD exit_code = 0;
+    for (int i = 0; i < 120 && !window_up && !exited; ++i) {   // up to 60 s
+        Sleep(500);
+        if (visible_window_for_exe(L"LotusBot.exe")) {
+            window_up = true;
+            break;
+        }
+        DWORD code = 0;
+        if (GetExitCodeProcess(proc, &code) && code != STILL_ACTIVE) {
+            exit_code = code;
+            exited = true;
+        }
+    }
+    if (!window_up && exited) {
+        // The starter process ended: maybe the onefile bootstrap handed over to
+        // a child that is still unpacking / starting - give it a few seconds.
+        for (int i = 0; i < 16 && !window_up; ++i) {
+            Sleep(500);
+            if (visible_window_for_exe(L"LotusBot.exe")) {
+                window_up = true;
+                break;
+            }
+        }
+    }
+    if (!window_up && !exited && !visible_window_for_exe(L"LotusBot.exe")) {
+        // still alive after 60 s: maybe slow disk/antivirus - look again
+        exited = false;
+    }
+    ldiag(L"watch result: window=" + std::wstring(window_up ? L"yes" : L"no") +
+          L" starter-exited=" + std::wstring(exited ? L"yes" : L"no") +
+          L" exit-code=0x" + widen_utf8([&]() {
+              char b[16];
+              snprintf(b, sizeof(b), "%08lX", (unsigned long)exit_code);
+              return std::string(b);
+          }()) +
+          L" lotusbot-running=" + std::wstring(process_name_running(L"LotusBot.exe") ? L"yes" : L"no") +
+          L" exe-exists-after=" + std::wstring(file_exists(payload) ? L"yes" : L"no"));
     CloseHandle(proc);
+    if (!window_up && exited && !process_name_running(L"LotusBot.exe")) {
+        wchar_t codebuf[16];
+        wsprintfW(codebuf, L"%lu", (unsigned long)exit_code);
+        std::wstring msg = std::wstring(L"โปรแกรม LotusBot เปิดขึ้นแล้วปิดทันที (รหัสออก ") + codebuf + L")";
+        if (!file_exists(payload))
+            msg += L"\n\nไฟล์ LotusBot.exe หายไปหลังเปิด — น่าจะถูกโปรแกรมป้องกันไวรัส/Windows Defender ลบ";
+        else
+            msg += L"\n\nสาเหตุที่พบบ่อย: Windows Defender / โปรแกรมป้องกันไวรัสบล็อกไฟล์ (ลองเพิ่มโฟลเดอร์ LotusBotTH ในรายการยกเว้น) หรือไฟล์เสีย";
+        msg += L"\n\nรายละเอียดถูกบันทึกไว้ที่ %TEMP%\\lotus_loader_dl.txt";
+        finish_error(msg);
+        return;
+    }
+    // LotusBot is up: the loader closes itself now (WM_APP_OK -> DestroyWindow).
     g_worker_busy = false;
     post_msg(WM_APP_OK, L"");
     return;
