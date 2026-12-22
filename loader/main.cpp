@@ -918,37 +918,72 @@ bool install_payload(const std::wstring& dir, std::wstring& exe_out, std::wstrin
         if (status) status(label.c_str());
         if (progress) progress(0);
 
-        // ?v=<version> busts the raw-CDN cache after a file is replaced on the server.
-        const std::wstring url = base + widen_utf8(url_encode(narrow_utf8(pf.name))) +
-                                 (version.empty() ? L"" : L"?v=" + widen_utf8(url_encode(narrow_utf8(version))));
-        const std::wstring tmp = temp_dir() + L"\\lotusdl_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
-                                 std::to_wstring((unsigned long long)GetTickCount64() & 0xFFFFF) + L".part";
-        if (!download_with_progress(url, tmp, pf.size, [&](int pct) { if (progress) progress(pct); }, err)) {
-            err = L"ดาวน์โหลด " + pf.name + L" ไม่สำเร็จ: " + err;
-            return false;
-        }
+        // Cache busters for the raw-CDN copy of the file:
+        //   ?v=<version>  the app version
+        //   &h=<sha256 first 12>  the exact build -> a rebuilt LotusBot.exe with
+        //       the SAME version number still gets a brand-new URL, so the CDN
+        //       never serves the previous build's file (that made "SHA-256 not
+        //       matching" right after a rebuild).
+        //   &r=<try>      only on a retry after a mismatch
+        std::wstring sha_tag;
         if (!pf.sha256.empty()) {
-            std::string got = sha256_file_hex(tmp);
-            std::string want = pf.sha256;
-            std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return (char)tolower(c); });
-            if (got != want) {
-                DeleteFileW(tmp.c_str());
-                err = L"ไฟล์ " + pf.name + L" ที่ดาวน์โหลดมาไม่ตรงกับเซิร์ฟเวอร์ (SHA-256 ไม่ตรงกัน)";
+            std::string low = pf.sha256;
+            std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return (char)tolower(c); });
+            sha_tag = std::wstring(L"h=") + widen_utf8(low.substr(0, 12));
+        }
+        const std::wstring base_url = base + widen_utf8(url_encode(narrow_utf8(pf.name)));
+        std::wstring common_query = version.empty() ? L"" : L"v=" + widen_utf8(url_encode(narrow_utf8(version)));
+        if (!sha_tag.empty()) common_query += (common_query.empty() ? L"" : L"&") + sha_tag;
+
+        bool saved = false;
+        for (int try_no = 0; try_no < 3 && !saved; ++try_no) {
+            std::wstring url = base_url;
+            std::wstring query = common_query;
+            if (!sha_tag.empty()) {
+                if (!query.empty()) query += L"&";
+                query += L"r=";
+                query += std::to_wstring(try_no);
+            }
+            if (!query.empty()) url += L"?" + query;
+            const std::wstring tmp = temp_dir() + L"\\lotusdl_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
+                                     std::to_wstring((unsigned long long)GetTickCount64() & 0xFFFFF) + L".part";
+            if (!download_with_progress(url, tmp, pf.size, [&](int pct) { if (progress) progress(pct); }, err)) {
+                err = L"ดาวน์โหลด " + pf.name + L" ไม่สำเร็จ: " + err;
                 return false;
             }
-        }
-        if (pf.is_exe && (!has_mz_header(tmp) || file_size(tmp) < 256 * 1024)) {
-            DeleteFileW(tmp.c_str());
-            err = L"ไฟล์โปรแกรมที่ดาวน์โหลดมาไม่ถูกต้อง";
-            return false;
-        }
-        if (!MoveFileExW(tmp.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-            DeleteFileW(tmp.c_str());
-            if (pf.is_exe)
-                err = L"บันทึกไฟล์ " + pf.name + L" ไม่สำเร็จ — ถ้าโปรแกรม LotusBot เปิดอยู่ กรุณาปิดก่อนแล้วลองใหม่";
-            else
-                err = L"บันทึกไฟล์ " + pf.name + L" ไม่สำเร็จ (เขียนไฟล์ในโฟลเดอร์ " + dir + L" ไม่ได้)";
-            return false;
+            bool bad = false;
+            if (!pf.sha256.empty()) {
+                std::string got = sha256_file_hex(tmp);
+                std::string want = pf.sha256;
+                std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return (char)tolower(c); });
+                if (got != want) {
+                    DeleteFileW(tmp.c_str());
+                    if (try_no < 2) {
+                        if (status) status(L"ไฟล์ที่ดาวน์โหลดมาไม่ตรงกับเซิร์ฟเวอร์ - กำลังดาวน์โหลดใหม่อีกครั้ง...");
+                        Sleep(1500);
+                        bad = true;
+                    } else {
+                        err = L"ไฟล์ " + pf.name + L" ที่ดาวน์โหลดมาไม่ตรงกับเซิร์ฟเวอร์ (SHA-256 ไม่ตรงกัน)";
+                        return false;
+                    }
+                }
+            }
+            if (bad) continue;
+            if (pf.is_exe && (!has_mz_header(tmp) || file_size(tmp) < 256 * 1024)) {
+                DeleteFileW(tmp.c_str());
+                if (try_no < 2) { Sleep(1500); continue; }
+                err = L"ไฟล์โปรแกรมที่ดาวน์โหลดมาไม่ถูกต้อง";
+                return false;
+            }
+            if (!MoveFileExW(tmp.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+                DeleteFileW(tmp.c_str());
+                if (pf.is_exe)
+                    err = L"บันทึกไฟล์ " + pf.name + L" ไม่สำเร็จ — ถ้าโปรแกรม LotusBot เปิดอยู่ กรุณาปิดก่อนแล้วลองใหม่";
+                else
+                    err = L"บันทึกไฟล์ " + pf.name + L" ไม่สำเร็จ (เขียนไฟล์ในโฟลเดอร์ " + dir + L" ไม่ได้)";
+                return false;
+            }
+            saved = true;
         }
     }
 
