@@ -19,6 +19,7 @@
 - [ตั้งค่า KeyAuth Dashboard (ทีละขั้นตอน)](#ตั้งค่า-keyauth-dashboard-ทีละขั้นตอน)
 - [การอัปเดตเวอร์ชัน (invalidver)](#การอัปเดตเวอร์ชัน-invalidver)
 - [ฝั่งเซิร์ฟเวอร์: โฟลเดอร์ `payload/` (Loader โหลดจากที่นี่)](#ฝั่งเซิร์ฟเวอร์-โฟลเดอร์-payload-loader-โหลดจากที่นี่)
+- [hub.json: เชื่อมต่อ Lotus Admin อัตโนมัติ (เครื่องเปล่า)](#hubjson-เชื่อมต่อ-lotus-admin-อัตโนมัติ-เครื่องเปล่า)
 - [วิธีใช้ (สำหรับเครื่องอื่น)](#วิธีใช้-สำหรับเครื่องอื่น)
 - [ไฟล์ข้อมูล Excel (คอลัมน์ A–J)](#ไฟล์ข้อมูล-excel-คอลัมน์-aj)
 - [คูปองส่วนลดและคอยน์](#คูปองส่วนลดและคอยน์)
@@ -328,6 +329,27 @@ payload/
 3. สร้าง GitHub Release ใหม่ (tag ตัวเลขนำหน้า เช่น `v1.6` — โปรแกรมเทียบเวอร์ชันจาก tag) แนบ **`LotusLoader.exe`** (ถ้ามีการแก้ Loader)
 4. ผู้ใช้: เปิด Loader → Loader เห็น SHA-256 ไม่ตรง → ดาวน์โหลด `LotusBot.exe` ใหม่แทนให้ทันที; หรือระหว่างใช้งานแอปจะขึ้นแถบสีเหลือง **"มีโปรแกรมเวอร์ชันใหม่ v1.6 พร้อมอัปเดต"** กด **"อัปเดตเลย"** → ดาวน์โหลด (จาก `payload/manifest.json`), ตรวจ SHA-256, สลับไฟล์ (`LotusBot.exe.old` ถูกลบตอนเปิดครั้งถัดไป) และเปิดเวอร์ชันใหม่ให้เอง
 5. ถ้าแก้ตัว Loader: เปลี่ยน `KA_APP_VERSION` ใน `loader\\config.h`, build, อัปเดต `Application Version` + `Auto-Update Download Link` ใน KeyAuth Dashboard, อัปโหลด `LotusLoader.exe` ขึ้น Release ใหม่
+
+---
+
+## hub.json: เชื่อมต่อ Lotus Admin อัตโนมัติ (เครื่องเปล่า)
+
+ไฟล์ `hub.json` ที่ราก repo เก็บที่อยู่ของ **Lotus Admin Hub** (URL สาธารณะผ่านCloudflare Quick Tunnel) และ token สำหรับส่งข้อมูล:
+
+```json
+{
+  "hub_url": "https://<ชื่อสุ่ม>.trycloudflare.com",
+  "token": "…"
+}
+```
+
+- **เครื่องใหม่ที่ยังไม่เคยตั้งค่า** (ไม่มี `%APPDATA%\LotusBot\admin_sync.json`) จะอ่าน `hub.json` จาก `https://raw.githubusercontent.com/NretCx/lotus-bot/main/hub.json` ทุกครั้งที่เปิดโปรแกรม → เชื่อมต่อ hub ได้เอง **จากเน็ตไหนก็ได้** (ไม่ต้องใช้ Tailscale/Radmin/VPN ไม่ต้องตั้งค่าเครื่อง)
+- ประวัติการสแกน (เซสชัน/บัญชี/scans) และประวัติออเดอร์จะถูกส่งเข้า Admin อัตโนมัติ — ไม่ใช่การควบคุมหน้าจอ/คีย์บอร์ด/ไฟล์
+- ถ้าอ่าน `hub.json` ไม่ได้ (ออฟไลน์) → fallback ไปค้นหา hub ในวง LAN เดียวกันเอง (`/api/discover`)
+- ถ้าเครื่องมีไฟล์ `admin_sync.json` ที่ตั้ง `"enabled": false` ไว้ → **ปิดสนิท** ไม่ส่งข้อมูลออก
+- URL ของ Quick Tunnel เปลี่ยนทุกครั้งที่ cloudflared เริ่มใหม่ — สคริปต์ `start_tunnel.ps1` (Startup + Scheduled Task ทุก 15 นาที บนเครื่อง hub) จะอัปเดต `hub.json` ให้เอง
+
+> ⚠️ ไฟล์ `hub.json` เป็นสาธารณะ (อยู่ใน repo public) — token ในนั้นไม่ใช่ความลับระดับสูง ใช้แค่ยืนยันว่าเป็นโปรแกรมของเราที่ส่งข้อมูลเข้า hub ถ้าไม่สบายใจให้เปลี่ยน/หมุน token ที่ Admin Hub แล้วอัปเดต `hub.json`
 
 ---
 
